@@ -1,0 +1,21 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker-service-scaled-object
+spec:
+  scaleTargetRef:
+    apiVersion:    apps/v1
+    kind:          Deployment
+    name:          worker-service
+  pollingInterval:  30
+  cooldownPeriod:   300
+  initialCooldownPeriod:  0
+  minReplicaCount:  1
+  maxReplicaCount:  5
+  triggers:
+    - type: redis-streams
+      metadata:
+        address: redis.default.svc.cluster.local:6379
+        stream: jobs
+        consumerGroup: workers
+        pendingEntriesCount: "10"
