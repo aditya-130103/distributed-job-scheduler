@@ -15,7 +15,7 @@ func persistJob(ctx context.Context, job Job) error {
         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,a.team_id,a.id,NULLIF($13,'')::uuid,NULLIF($14,'')::uuid
         FROM applications a JOIN teams t ON t.id=a.team_id WHERE a.id=$12 AND a.team_id=$11 AND a.enabled AND t.enabled
         AND ($13::text='' OR EXISTS(SELECT 1 FROM team_memberships m JOIN users u ON u.id=m.user_id
-          WHERE m.team_id=a.team_id AND m.user_id::text=$13 AND m.role='operator' AND u.enabled))`,
+          WHERE m.team_id=a.team_id AND m.user_id::text=$13 AND m.role IN ('operator','owner') AND u.enabled))`,
 		job.ID, job.Type, job.Status, job.Payload, job.MaxRetries, job.RetryCount,
 		job.TimeoutSeconds, job.CallbackURL, job.CreatedAt, job.UpdatedAt, job.TeamID, job.ApplicationID, job.CreatedByUserID, job.CreatedByKeyID)
 	if err != nil {

@@ -67,7 +67,7 @@ func resolveScope(r *http.Request, write bool, application string) (accessScope,
 			return s, fail(404, "scope not found")
 		}
 	}
-	if write && role != "operator" {
+	if write && role != "operator" && role != "owner" {
 		return s, fail(403, "operator role required")
 	}
 	return s, nil
@@ -78,7 +78,7 @@ func resolveScope(r *http.Request, write bool, application string) (accessScope,
 func scopeSQL(alias string, start int) string {
 	return fmt.Sprintf(`%s.team_id=$%d::uuid AND ($%d::text='' OR %s.application_id=NULLIF($%d,'')::uuid)
  AND ($%d::text='' OR EXISTS(SELECT 1 FROM team_memberships m JOIN teams t ON t.id=m.team_id JOIN users u ON u.id=m.user_id
- WHERE m.team_id=%s.team_id AND m.user_id::text=$%d AND t.enabled AND u.enabled AND (NOT $%d::boolean OR m.role='operator')))`,
+ WHERE m.team_id=%s.team_id AND m.user_id::text=$%d AND t.enabled AND u.enabled AND (NOT $%d::boolean OR m.role IN ('operator','owner'))))`,
 		alias, start, start+1, alias, start+1, start+2, alias, start+2, start+3)
 }
 func (s accessScope) args() []any { return []any{s.TeamID, s.ApplicationID, s.UserID, s.Write} }

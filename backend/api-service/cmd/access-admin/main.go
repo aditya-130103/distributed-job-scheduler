@@ -24,7 +24,7 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return fmt.Errorf("usage: access-admin team|application|member|remove-member|key|revoke-key|map-legacy [flags]")
+		return fmt.Errorf("usage: access-admin team|application|member|bootstrap-admin|remove-member|key|revoke-key|map-legacy [flags]")
 	}
 	command := os.Args[1]
 	f := flag.NewFlagSet(command, flag.ContinueOnError)
@@ -34,7 +34,7 @@ func run() error {
 	app := f.String("application", "", "application UUID")
 	issuer := f.String("issuer", "", "verified OIDC issuer")
 	subject := f.String("subject", "", "verified OIDC subject")
-	role := f.String("role", "viewer", "viewer or operator")
+	role := f.String("role", "viewer", "viewer, operator or owner")
 	key := f.String("key", "", "key UUID")
 	days := f.Int("days", 90, "key lifetime, 1-365 days")
 	all := f.Bool("all-legacy", false, "explicitly map every currently unowned job")
@@ -71,8 +71,31 @@ func run() error {
 			return fmt.Errorf("name, slug and team required")
 		}
 		err = pool.QueryRow(ctx, "INSERT INTO applications(team_id,name,slug) VALUES($1,$2,$3) RETURNING id::text", *team, *name, *slug).Scan(&id)
+	case "bootstrap-admin":
+		if *issuer == "" || *subject == "" {
+			return fmt.Errorf("issuer and subject of an existing signed-in user required")
+		}
+		tx, e := pool.Begin(ctx)
+		if e != nil {
+			return fmt.Errorf("database transaction failed")
+		}
+		defer tx.Rollback(ctx)
+		if _, e = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(735219004)"); e != nil {
+			return fmt.Errorf("bootstrap lock failed")
+		}
+		var exists bool
+		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE platform_admin)").Scan(&exists); e != nil {
+			return fmt.Errorf("bootstrap lookup failed")
+		}
+		if exists {
+			return fmt.Errorf("a platform administrator already exists; bootstrap is closed")
+		}
+		if e = tx.QueryRow(ctx, "UPDATE users SET platform_admin=true WHERE oidc_issuer=$1 AND oidc_subject=$2 AND enabled RETURNING id::text", *issuer, *subject).Scan(&id); e != nil {
+			return fmt.Errorf("enabled identity not found; sign in once first")
+		}
+		err = tx.Commit(ctx)
 	case "member":
-		if *team == "" || *issuer == "" || *subject == "" || (*role != "viewer" && *role != "operator") {
+		if *team == "" || *issuer == "" || *subject == "" || (*role != "viewer" && *role != "operator" && *role != "owner") {
 			return fmt.Errorf("team, issuer, subject and valid role required")
 		}
 		err = pool.QueryRow(ctx, `WITH u AS (INSERT INTO users(oidc_issuer,oidc_subject,name) VALUES($1,$2,$3)

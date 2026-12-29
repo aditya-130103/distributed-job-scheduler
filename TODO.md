@@ -23,6 +23,10 @@ Implemented access boundary: [design](docs/TEAM-ACCESS-DESIGN.md) and [setup/upg
 - [x] Add OIDC user sessions and team-role authorization with operator-managed membership provisioning
 - [x] Integrate login, team/application selectors, scoped summaries/pagination, and stale-request handling into the dashboard
 - [x] Test credential revocation and membership removal; document coordinated ownership migration and auth rollout
+- [x] Add administrator team onboarding and owner application/member/key management with atomic audit history
+- [x] Add one-time administrator bootstrap and last-owner protection, including concurrent-change tests
+- [x] Provide a persistent local platform with PostgreSQL-backed identity and no precreated employee accounts or teams
+- [ ] Add invitation/directory automation and pagination for bounded management lists when needed
 - [ ] Finish shell/destination restrictions and deployment isolation before shared hosting
 
 - [x] Implement [delivery-aware reconciliation](docs/REDIS-RECOVERY-DESIGN.md): receipt/version metadata, fair reservations, bounded Redis checks, conditional same-attempt repair

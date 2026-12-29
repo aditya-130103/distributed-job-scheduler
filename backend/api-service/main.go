@@ -42,6 +42,9 @@ func main() {
 	if err = db.QueryRow(context.Background(), "SELECT count(*)=2 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='jobs' AND column_name IN ('team_id','application_id') AND is_nullable='NO'").Scan(&ready); err != nil || !ready {
 		log.Fatal("apply ownership migrations and map legacy jobs before starting API")
 	}
+	if err = db.QueryRow(context.Background(), "SELECT to_regclass('access_audit') IS NOT NULL").Scan(&ready); err != nil || !ready {
+		log.Fatal("apply platform management migration 000009 before starting API")
+	}
 	auth := &authServer{pool: db, config: authConfig, oidc: &oidcLogin{}}
 	initMetrics()
 	startPrivateMetrics()

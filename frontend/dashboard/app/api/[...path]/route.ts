@@ -4,16 +4,25 @@ const uuid = "[0-9a-fA-F-]{36}";
 const routes: Record<string, RegExp[]> = {
   GET: [
     /^auth\/(login|callback)$/,
-    /^(me|teams|jobs|jobs\/summary)$/,
-    new RegExp(`^teams/${uuid}/applications$`),
+    /^(me|teams|jobs|jobs\/summary|directory|platform\/teams)$/,
+    new RegExp(`^teams/${uuid}/(applications|members|audit)$`),
+    new RegExp(`^teams/${uuid}/applications/${uuid}/keys$`),
     new RegExp(`^jobs/${uuid}(/notification)?$`),
   ],
   POST: [
     /^auth\/logout$/,
     /^jobs$/,
+    /^platform\/teams$/,
+    new RegExp(`^platform/teams/${uuid}/first-owner$`),
+    new RegExp(`^teams/${uuid}/applications(/${uuid}/keys)?$`),
     new RegExp(`^jobs/${uuid}/(cancel|notification/replay)$`),
   ],
-  PUT: [new RegExp(`^jobs/${uuid}$`)],
+  PUT: [new RegExp(`^jobs/${uuid}$`), new RegExp(`^teams/${uuid}/members$`)],
+  PATCH: [new RegExp(`^teams/${uuid}/applications/${uuid}$`)],
+  DELETE: [
+    new RegExp(`^teams/${uuid}/members/${uuid}$`),
+    new RegExp(`^teams/${uuid}/applications/${uuid}/keys/${uuid}$`),
+  ],
 };
 async function proxy(
   request: Request,
@@ -89,4 +98,10 @@ async function proxy(
     );
   }
 }
-export { proxy as GET, proxy as POST, proxy as PUT };
+export {
+  proxy as GET,
+  proxy as POST,
+  proxy as PUT,
+  proxy as PATCH,
+  proxy as DELETE,
+};

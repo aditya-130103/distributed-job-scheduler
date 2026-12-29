@@ -176,7 +176,10 @@ func (a *authServer) callbackHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "invalid identity token", 401)
 		return
 	}
-	var claims struct{ Name, Email string }
+	var claims struct {
+		Name, Email   string
+		EmailVerified bool `json:"email_verified"`
+	}
 	if identity.Claims(&claims) != nil {
 		writeError(w, "invalid identity claims", 401)
 		return
@@ -189,8 +192,8 @@ func (a *authServer) callbackHandler(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 	var user string
 	var enabled bool
-	err = tx.QueryRow(ctx, `INSERT INTO users(oidc_issuer,oidc_subject,name,email) VALUES($1,$2,$3,$4)
- ON CONFLICT(oidc_issuer,oidc_subject) DO UPDATE SET name=excluded.name,email=excluded.email RETURNING id::text,enabled`, a.config.Issuer, identity.Subject, claims.Name, claims.Email).Scan(&user, &enabled)
+	err = tx.QueryRow(ctx, `INSERT INTO users(oidc_issuer,oidc_subject,name,email,email_verified) VALUES($1,$2,$3,$4,$5)
+ ON CONFLICT(oidc_issuer,oidc_subject) DO UPDATE SET name=excluded.name,email=excluded.email,email_verified=excluded.email_verified RETURNING id::text,enabled`, a.config.Issuer, identity.Subject, claims.Name, claims.Email, claims.EmailVerified).Scan(&user, &enabled)
 	if err != nil {
 		writeError(w, "login unavailable", 503)
 		return

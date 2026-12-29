@@ -2,6 +2,8 @@
 
 Status: **implemented; validation is recorded in [the operations guide](TEAM-ACCESS.md).** Ownership migrations 000007/000008 follow the S07 notification schema. [Requirements](REQUIREMENTS.md) describe the current authenticated API.
 
+The administration extension is [internal platform onboarding](PLATFORM-ONBOARDING.md): platform administrators create teams, and team owners manage applications, memberships and keys through the UI. The original viewer/operator implementation below is the baseline; the extension adds owner and platform-administrator capabilities in migration 000009.
+
 ## Agreed product model
 
 - A team is the tenant and primary human access boundary.
@@ -177,6 +179,6 @@ Deployment configuration needs the OIDC issuer/client/redirect details, fixed da
 
 ## Remaining decisions and P0 scope
 
-The user has agreed to team-wide member visibility, multi-team users, multiple applications per team, and application-scoped machine keys. Implementation uses the approved viewer/operator policy, Go-owned OIDC sessions, and operator-managed provisioning. OIDC is configurable; an optional local Keycloak profile will supply a reproducible development login without requiring a hosted provider. Setup, migration, and revocation procedures are in [TEAM-ACCESS.md](TEAM-ACCESS.md).
+The user has agreed to team-wide member visibility, multi-team users, multiple applications per team, and application-scoped machine keys. Implementation now includes viewer/operator/owner team roles, Go-owned OIDC sessions and administrator/owner management UI. See [platform onboarding](PLATFORM-ONBOARDING.md) for the extension and [persistent local setup](LOCAL-PLATFORM.md) for PostgreSQL-backed Keycloak. Setup, migration, and revocation procedures are in [TEAM-ACCESS.md](TEAM-ACCESS.md).
 
-This milestone covers authentication and data authorization. Shell execution restrictions, HTTP/callback destination enforcement (including DNS/redirect behavior), non-root workloads, and network isolation remain S01/P0 work before shared hosting. Webhook signing remains a separate part of S07. Team invitations, custom roles, application transfers, cross-team sharing, per-team infrastructure, and enterprise account administration are deferred.
+This milestone covers authentication and data authorization. Shell execution restrictions, HTTP/callback destination enforcement (including DNS/redirect behavior), and network isolation remain S01/P0 work before shared hosting. Webhook signing remains a separate part of S07. Team invitations, custom roles, application transfers, cross-team sharing, per-team infrastructure, and enterprise account administration are deferred.

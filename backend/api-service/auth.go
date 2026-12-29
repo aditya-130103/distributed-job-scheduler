@@ -15,7 +15,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type principal struct{ UserID, KeyID, TeamID, ApplicationID, Name, Email, CSRF string }
+type principal struct {
+	UserID, KeyID, TeamID, ApplicationID, Name, Email, CSRF, Issuer string
+	PlatformAdmin, EmailVerified                                    bool
+}
 type principalKey struct{}
 type apiError struct {
 	code    int
@@ -91,8 +94,8 @@ func (a *authServer) authenticate(r *http.Request) (principal, error) {
 	if cookieErr != nil || len(cookie.Value) < 32 || len(cookie.Value) > 128 {
 		return p, fail(401, "authentication required")
 	}
-	err := a.pool.QueryRow(ctx, `SELECT u.id::text,u.name,u.email,s.csrf_token FROM user_sessions s JOIN users u ON u.id=s.user_id
-  WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp() AND u.enabled`, hashSecret(cookie.Value)).Scan(&p.UserID, &p.Name, &p.Email, &p.CSRF)
+	err := a.pool.QueryRow(ctx, `SELECT u.id::text,u.name,u.email,s.csrf_token,u.oidc_issuer,u.platform_admin,u.email_verified FROM user_sessions s JOIN users u ON u.id=s.user_id
+  WHERE s.token_hash=$1 AND s.expires_at>clock_timestamp() AND u.enabled`, hashSecret(cookie.Value)).Scan(&p.UserID, &p.Name, &p.Email, &p.CSRF, &p.Issuer, &p.PlatformAdmin, &p.EmailVerified)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, fail(401, "session expired")
 	}
@@ -125,7 +128,7 @@ func meHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "user session required", 403)
 		return
 	}
-	writeJSON(w, 200, map[string]string{"id": p.UserID, "name": p.Name, "email": p.Email, "csrf_token": p.CSRF})
+	writeJSON(w, 200, map[string]any{"id": p.UserID, "name": p.Name, "email": p.Email, "csrf_token": p.CSRF, "platform_admin": p.PlatformAdmin, "email_verified": p.EmailVerified})
 }
 func teamsHandler(w http.ResponseWriter, r *http.Request) {
 	p, err := requestPrincipal(r)

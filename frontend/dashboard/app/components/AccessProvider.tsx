@@ -6,8 +6,10 @@ import {
   useMemo,
   useState,
   Fragment,
+  useRef,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { apiFetch, Scope } from "../lib/api";
 import Sidebar from "./Sidebar";
 interface User {
@@ -15,11 +17,13 @@ interface User {
   name: string;
   email: string;
   csrf_token: string;
+  platform_admin: boolean;
+  email_verified: boolean;
 }
 interface Team {
   id: string;
   name: string;
-  role: "viewer" | "operator";
+  role: "viewer" | "operator" | "owner";
 }
 interface Application {
   id: string;
@@ -28,7 +32,10 @@ interface Application {
 }
 interface Access {
   scope: Scope;
-  team: Team;
+  team: Team | null;
+  user: User;
+  canManage: boolean;
+  refreshAccess: () => Promise<void>;
   applications: Application[];
   canWrite: boolean;
 }
@@ -58,6 +65,10 @@ export default function AccessProvider({
   const search = useSearchParams();
   const teamID = search.get("team_id") ?? selectedTeam;
   const applicationID = appSelection.teamID === teamID ? appSelection.id : "";
+  const currentTeam = useRef(teamID);
+  useEffect(() => {
+    currentTeam.current = teamID;
+  }, [teamID]);
   const appsReady = appState.teamID === teamID;
   const applications = appsReady ? appState.applications : [];
   useEffect(() => {
@@ -136,6 +147,21 @@ export default function AccessProvider({
     () => ({ teamID, applicationID, csrf: user?.csrf_token ?? "" }),
     [teamID, applicationID, user?.csrf_token],
   );
+  async function refreshAccess() {
+    const memberships = await apiFetch<Team[]>("/teams");
+    setTeams(memberships);
+    if (
+      currentTeam.current === teamID &&
+      teamID &&
+      memberships.some((t) => t.id === teamID)
+    ) {
+      const apps = await apiFetch<Application[]>(
+        `/teams/${teamID}/applications`,
+      );
+      if (currentTeam.current === teamID)
+        setAppState({ teamID, applications: apps });
+    }
+  }
   async function logout() {
     try {
       await apiFetch("/auth/logout", {
@@ -218,37 +244,56 @@ export default function AccessProvider({
           {error}
         </p>
       )}
-      {!team ? (
-        <main className="p-10">
-          <h1 className="text-xl font-semibold">No team access yet</h1>
-          <p>
-            Ask your scheduler administrator to add your identity to a team.
-          </p>
-          <p className="mt-3 text-sm">User ID: {user.id}</p>
-        </main>
-      ) : !appsReady ? (
-        <p className="p-10">Loading applications…</p>
-      ) : (
-        <AccessContext.Provider
-          value={{
-            scope,
-            team,
-            applications,
-            canWrite: team.role === "operator",
-          }}
-        >
-          <div className="flex flex-1">
-            <Sidebar />
-            <div className="flex-1 flex flex-col min-w-0">
+      <AccessContext.Provider
+        value={{
+          scope,
+          team: team ?? null,
+          user,
+          applications,
+          canWrite: team?.role === "operator" || team?.role === "owner",
+          canManage: team?.role === "owner",
+          refreshAccess,
+        }}
+      >
+        <div className="flex flex-1">
+          <Sidebar />
+          <div className="flex-1 flex flex-col min-w-0">
+            {pathname.startsWith("/platform") && user.platform_admin ? (
+              children
+            ) : !team ? (
+              <main className="p-10 space-y-3">
+                <h1 className="text-xl font-semibold">No team access yet</h1>
+                <p>
+                  Your identity is registered. Ask a team owner to add you using
+                  your verified email.
+                </p>
+                <p>
+                  {user.email || "No email supplied by your identity provider."}
+                </p>
+                {!user.email_verified && (
+                  <p>
+                    Verify your email with your identity provider before a team
+                    owner can find your account.
+                  </p>
+                )}
+                {user.platform_admin && (
+                  <Link className="text-indigo-600 underline" href="/platform">
+                    Manage platform teams
+                  </Link>
+                )}
+              </main>
+            ) : !appsReady ? (
+              <p className="p-10">Loading applications…</p>
+            ) : (
               <Fragment
                 key={`${user.id}:${teamID}:${applicationID}:${pathname}`}
               >
                 {children}
               </Fragment>
-            </div>
+            )}
           </div>
-        </AccessContext.Provider>
-      )}
+        </div>
+      </AccessContext.Provider>
     </div>
   );
 }

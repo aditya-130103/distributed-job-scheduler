@@ -44,27 +44,13 @@ Successful login grants no membership. Users without memberships see a no-access
 
 ## Fresh local setup
 
-Copy `.env.example` to `.env` and supply database credentials. With no OIDC issuer/client configured, machine API keys work; dashboard login returns 503 until a provider is configured.
+Use the [persistent local platform guide](LOCAL-PLATFORM.md). It runs PostgreSQL-backed Keycloak with the application containers and starts with no employees, teams or keys. An installation operator bootstraps the first administrator after login; routine provisioning happens in Platform and Team Settings. Read [the onboarding design](PLATFORM-ONBOARDING.md) for the role boundaries.
 
-For a local provider, set `KEYCLOAK_ADMIN_PASSWORD` in your shell or untracked .env, then:
+The older compose.oidc.yaml overlay remains a lightweight start-dev fixture using Keycloak's development store. It is not the recommended presentation setup. Without OIDC issuer/client settings, machine keys work but dashboard login returns 503.
 
-```sh
-docker compose -f docker-compose.yaml -f compose.oidc.yaml up --build -d
-```
+## Trusted operational provisioning
 
-The optional overlay starts Keycloak at http://localhost:18081, bound to loopback. It imports the scheduler realm and scheduler-dashboard public client with PKCE. It has **no built-in user password or application key**. Keycloak uses its local development store in a named volume. This start-dev setup is for local development only.
-
-1. Open Keycloak's admin console; sign in with admin and the password you supplied.
-2. Select the scheduler realm, create a user, and set a password under Credentials. Complete any required profile fields.
-3. Copy that user's ID from Keycloak. This is the OIDC subject for provisioning below.
-4. Create a team, applications, and membership using access-admin.
-5. Open http://localhost:3000, choose Sign in, and log in as that user.
-
-The browser issuer is http://localhost:18081/realms/scheduler; the API container connects through http://keycloak:8080. `OIDC_BACKCHANNEL_URL` changes only server-side transport to the issuer origin; token verification stays enabled. Keycloak may need a short startup interval before login is available.
-
-## Provisioning
-
-`access-admin` is a trusted command with database access, not a public API. The API image includes /app/access-admin. Commands emit JSON; copy returned UUIDs into your local variables:
+`access-admin` is a trusted command with database access, not a public API. The API image includes /app/access-admin. Routine onboarding uses the UI; this CLI is for bootstrap, legacy migration and trusted repair. It bypasses product audit and last-owner safeguards, so restrict its database credentials to installation operators. Commands emit JSON; copy returned UUIDs into your local variables:
 
 ```sh
 docker compose exec api-service ./access-admin team --name 'Team A' --slug team-a
@@ -112,8 +98,8 @@ Use maintenance; never run old unauthenticated API replicas beside the new API. 
 
    Use --all-legacy only when every historical job has the same owner. Otherwise map inventoried jobs with --job to their actual applications. No owner is guessed from the first login. Mapping changes only unowned jobs; IDs, attempts, outbox entries, and notifications stay intact.
 
-4. Verify zero rows from `SELECT id FROM jobs WHERE team_id IS NULL OR application_id IS NULL`. Run migrations with MIGRATION_TARGET empty to apply 000008. It requires ownership; the composite foreign key checks application/team consistency. Assigned owners cannot be changed.
-5. Provision memberships/keys and configure login. Start compatible API/dashboard/worker/notifier images. Verify anonymous denial, authorized submission, and cross-application denial before reopening access.
+4. Verify zero rows from `SELECT id FROM jobs WHERE team_id IS NULL OR application_id IS NULL`. Run migrations with MIGRATION_TARGET empty to apply 000008 and 000009. Migration 000008 requires ownership; the composite foreign key checks application/team consistency. Assigned owners cannot be changed.
+5. Configure login, sign in once, and bootstrap an administrator. Use Platform to explicitly assign first owners for existing teams. Start compatible API/dashboard/worker/notifier images. Verify anonymous denial, authorized submission, and cross-application denial before reopening access.
 
 The runner refuses unstaged upgrades over unmapped jobs before making migration 000008 dirty. MIGRATION_TARGET=7 refuses to downgrade an upgraded schema. Do not remove ownership columns or run an unauthenticated old binary for rollback. Keep access private and roll forward or restore a reviewed compatible build.
 
@@ -137,10 +123,10 @@ Run migrations to 000008 before API startup. Existing clusters use the same 7 â†
 
 | Action | Procedure and effect |
 |---|---|
-| Rotate key | Issue second key; switch client; verify it reads the same jobs; revoke-key --key UUID; old key gets 401 |
-| Remove membership | remove-member --team UUID --issuer URL --subject ID; next authorization fails even with an existing session |
-| Change role | Repeat member with viewer/operator; next mutation uses the current role |
-| Disable application | Trusted SQL UPDATE applications SET enabled=false WHERE id=...; keys stop and new submissions fail; team members can read historical jobs |
+| Rotate key | Issue second key; switch client; verify it reads the same jobs; revoke the old key in Team Settings; old key gets 401 |
+| Remove membership | Owner removes member in Team Settings; next authorization fails even with an existing session |
+| Change role | Owner selects viewer/operator/owner in Members; last enabled owner is protected |
+| Disable application | Owner disables it in Applications; keys stop and new submissions fail; team members can read historical jobs |
 | Disable user | Trusted SQL UPDATE users SET enabled=false WHERE id=...; sessions/login fail until explicitly enabled |
 | Sign out | CSRF-protected POST deletes current session and clears cookie; provider session is independent |
 
@@ -155,3 +141,5 @@ Dashboard checks: npm run lint and npm run build. Browser validation also needs 
 Authentication does not sandbox shell execution or restrict HTTP/callback destinations. Those remain P0 before shared hosting. This change establishes who may access which jobs; it does not claim production load capacity, database HA, or complete execution isolation.
 
 Validation on 2026-12-30: all four Go modules passed integration tests with the race detector and vet; dashboard lint, type checking, and production build passed. A real local Keycloak 26.4.7 + headless Chrome run passed login, application filtering, viewer write denial, operator submission/cancellation, direct links, slow team switching, and logout with no browser errors. CLI provisioning and fresh migration were exercised against isolated stores. Both Compose configurations validate; Kubernetes schema validation passed 26 standard resources (five custom resources skipped because their CRD schemas were unavailable). No live cluster rollout was performed.
+
+The subsequent management/UI and persistent local-profile validation is recorded in [platform onboarding](PLATFORM-ONBOARDING.md#validation-recorded-on-2026-12-30). Current startup requires migration 000009.

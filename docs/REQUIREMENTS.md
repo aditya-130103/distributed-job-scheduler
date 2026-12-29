@@ -57,9 +57,22 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 
 ### Implemented team and application access
 
-Teams own applications; users may belong to multiple teams as viewers or operators. Go validates OIDC sessions for people and hashed, expiring, revocable application keys for machines. Every job and notification operation is scoped; keys cannot read another application in the same team. Login grants no membership automatically. The dashboard provides login, team/application selection, scoped totals, cursor pagination, and stale-request cancellation. See [design](TEAM-ACCESS-DESIGN.md) and [setup/migration](TEAM-ACCESS.md).
+Teams own applications; users may belong to multiple teams as viewers, operators or owners. Go validates OIDC sessions for people and hashed, expiring, revocable application keys for machines. Every job and notification operation is scoped; keys cannot read another application in the same team. Login grants no membership automatically. The dashboard provides login, team/application selection, scoped totals, cursor pagination, and stale-request cancellation. See [design](TEAM-ACCESS-DESIGN.md) and [setup/migration](TEAM-ACCESS.md).
 
-Existing jobs require explicit mapping before migration 000008. API metrics use a private listener on 9090. Human writes require an operator role, a selected application for submission, and CSRF/Origin validation. Shell/outbound destination restrictions remain P0 work.
+Existing jobs require explicit mapping before migration 000008. API metrics use a private listener on 9090. Human job writes require an operator or owner role, a selected application for submission, and CSRF/Origin validation. Shell/outbound destination restrictions remain P0 work.
+
+### Internal platform administration
+
+- [x] Explicit first-administrator bootstrap after verified OIDC login; no automatic first-user privilege.
+- [x] Administrator creates a team and its first owner atomically; no implicit access to team job data.
+- [x] Team owners manage applications, existing employee memberships, expiring keys and access history through the dashboard.
+- [x] Restrict exact-email lookup to owners/admins and provider-verified identities; membership uses stable user IDs.
+- [x] Serialize membership changes, prevent last-owner removal and commit management changes with their audit records.
+- [x] Return application secrets once, store hashes, support overlapping rotation and immediate subsequent-request revocation.
+- [x] Persistent container profile with PostgreSQL-backed Keycloak, no seeded business accounts, and non-root application images.
+- [ ] Invitation emails, directory synchronization, management-list pagination beyond bounded initial lists, and platform-admin lifecycle UI.
+
+Migration 000009 adds owner roles, platform administration, key metadata and access audit. Existing teams receive no guessed owner; administrators explicitly assign their first owner. See [onboarding design](PLATFORM-ONBOARDING.md) and [local operation](LOCAL-PLATFORM.md).
 
 ### Job and notification contract
 
