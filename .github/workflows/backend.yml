@@ -40,3 +40,20 @@ jobs:
           cache-dependency-path: backend/**/go.sum
       - name: Race tests and vet, including required database and Redis fixtures
         run: make integration
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend/dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

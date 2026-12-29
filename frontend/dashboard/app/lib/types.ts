@@ -3,6 +3,9 @@ export type JobType = "noop" | "http_call" | "shell";
 
 export interface Job {
   id: string;
+  team_id: string;
+  application_id: string;
+  application_name: string;
   type: JobType;
   status: JobStatus;
   payload: Record<string, unknown>;
@@ -16,6 +19,7 @@ export interface Job {
 }
 
 export interface CreateJobRequest {
+  application_id: string;
   type: JobType;
   payload?: Record<string, unknown>;
   max_retries?: number;

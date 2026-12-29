@@ -8,3 +8,7 @@ data:
   DB_NAME: scheduler
   REDIS_HOST: redis
   REDIS_PORT: "6379"
+  AUTH_PUBLIC_URL: "https://dashboard.scheduler.local"
+  AUTH_ALLOW_HTTP: "false"
+  OIDC_ISSUER_URL: "" # Set your provider issuer before enabling dashboard login.
+  OIDC_CLIENT_ID: ""

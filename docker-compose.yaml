@@ -10,7 +10,7 @@ services:
       timeout: 5s
       retries: 5
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     environment:
       POSTGRES_USER: ${DB_USER}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
@@ -23,12 +23,13 @@ services:
     volumes:
       - redis-data:/data
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
 
   db:
     build:
       context: ./backend/db
     environment:
+      MIGRATION_TARGET: ${MIGRATION_TARGET:-}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME}
@@ -43,6 +44,13 @@ services:
     build:
       context: ./backend/api-service
     environment:
+      AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://localhost:3000}
+      AUTH_ALLOW_HTTP: ${AUTH_ALLOW_HTTP:-true}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_BACKCHANNEL_URL: ${OIDC_BACKCHANNEL_URL:-}
+      METRICS_ADDR: ":9090"
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME}
@@ -61,7 +69,7 @@ services:
       db:
         condition: service_completed_successfully
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
 
   worker-service:
     build:
@@ -104,10 +112,8 @@ services:
   frontend:
     build:
       context: ./frontend/dashboard
-      args:
-        NEXT_PUBLIC_API_URL: http://localhost:3001
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       API_URL: http://api-service:3001
     depends_on:

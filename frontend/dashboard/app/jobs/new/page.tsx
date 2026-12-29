@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Send } from "lucide-react";
+import { useAccess } from "../../components/AccessProvider";
 import { createJob } from "../../lib/api";
 import { JobType } from "../../lib/types";
 import Navbar from "../../components/Navbar";
@@ -21,6 +22,10 @@ const DEFAULT_PAYLOADS: Record<JobType, string> = {
 
 export default function NewJobPage() {
   const router = useRouter();
+  const {scope, canWrite, applications} = useAccess();
+  const [applicationID,setApplicationID] = useState(scope.applicationID);
+  const alive = useRef(true);
+  useEffect(() => {alive.current=true;return () => {alive.current=false;};},[]);
   const [type, setType] = useState<JobType>("noop");
   const [payload, setPayload] = useState(DEFAULT_PAYLOADS.noop);
   const [maxRetries, setMaxRetries] = useState(3);
@@ -48,19 +53,23 @@ export default function NewJobPage() {
         return;
       }
       const job = await createJob({
+        application_id: applicationID,
         type,
         payload: parsedPayload,
         max_retries: maxRetries,
         timeout_seconds: timeoutSeconds,
         callback_url: callbackUrl || undefined,
-      });
-      router.push(`/jobs/${job.id}`);
+      }, scope);
+      if (!alive.current) return;
+      router.push(`/jobs/${job.id}?team_id=${job.team_id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create job");
     } finally {
       setSubmitting(false);
     }
   }
+
+  if (!canWrite) return <main className="p-10">Your team role allows viewing jobs. An operator can submit jobs.</main>;
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -75,6 +84,12 @@ export default function NewJobPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
+            <label className="block">Application
+              <select required aria-label="Job application" className="ml-3 rounded border p-2" value={applicationID} onChange={e=>setApplicationID(e.target.value)}>
+                <option value="">Choose an application</option>
+                {applications.filter(a=>a.enabled && (!scope.applicationID || a.id===scope.applicationID)).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
+            </label>
             {/* Job type selector */}
             <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
               <label className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide block mb-3">
@@ -159,7 +174,7 @@ export default function NewJobPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !applicationID}
               className="w-full flex items-center justify-center gap-2 py-3 bg-[#6366F1] text-white font-semibold rounded-xl hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed text-sm"
             >
               <Send size={15} />

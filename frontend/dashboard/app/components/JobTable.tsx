@@ -23,7 +23,7 @@ function JobRow({ job }: { job: Job }) {
     <tr className="group hover:bg-[#F8FAFC] transition-colors">
       <td className="px-5 py-3.5">
         <Link
-          href={`/jobs/${job.id}`}
+          href={`/jobs/${job.id}?team_id=${job.team_id}`}
           className="font-mono text-xs text-[#6B7280] hover:text-[#6366F1] transition-colors"
         >
           {job.id.slice(0, 8)}
@@ -34,6 +34,7 @@ function JobRow({ job }: { job: Job }) {
           {job.type}
         </span>
       </td>
+      <td className="px-5 py-3.5 text-sm">{job.application_name}</td>
       <td className="px-5 py-3.5"><StatusBadge status={job.status} /></td>
       <td className="px-5 py-3.5 text-sm text-[#6B7280]">
         {finished ? `${turnaround}s` : "—"}
@@ -42,7 +43,7 @@ function JobRow({ job }: { job: Job }) {
       <td className="px-5 py-3.5 text-sm text-[#6B7280]">{fmt(job.updated_at)}</td>
       <td className="px-5 py-3.5">
         <Link
-          href={`/jobs/${job.id}`}
+          href={`/jobs/${job.id}?team_id=${job.team_id}`}
           className="text-xs font-medium text-[#6366F1] opacity-0 group-hover:opacity-100 transition-opacity hover:underline"
         >
           View →
@@ -69,7 +70,7 @@ export default function JobTable({ jobs }: { jobs: Job[] }) {
       <table className="w-full text-left">
         <thead>
           <tr className="border-b border-[#E5E7EB]">
-            {["Job ID", "Type", "Status", "Turnaround", "Created", "Updated", ""].map((h) => (
+            {["Job ID", "Type", "Application", "Status", "Turnaround", "Created", "Updated", ""].map((h) => (
               <th key={h} className="px-5 py-3 text-xs font-semibold text-[#6B7280] uppercase tracking-wide whitespace-nowrap">
                 {h}
               </th>

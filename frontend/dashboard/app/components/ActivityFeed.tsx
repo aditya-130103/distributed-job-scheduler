@@ -52,7 +52,7 @@ export default function ActivityFeed({ jobs }: { jobs: Job[] }) {
               <p className="text-sm text-[#111827]">
                 <span className="font-medium">Job </span>
                 <Link
-                  href={`/jobs/${job.id}`}
+                  href={`/jobs/${job.id}?team_id=${job.team_id}`}
                   className="font-mono text-xs text-[#6366F1] hover:underline"
                 >
                   #{job.id.slice(0, 8)}

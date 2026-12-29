@@ -1,5 +1,6 @@
 "use client";
 
+import { useAccess } from "./AccessProvider";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -22,6 +23,7 @@ const nav = [
 
 export default function Sidebar() {
   const pathname = usePathname();
+  const { canWrite, scope } = useAccess();
   return (
     <aside className="w-60 min-h-screen bg-white border-r border-[#E5E7EB] flex flex-col py-6 px-3 gap-0.5 shrink-0">
       <div className="px-4 mb-8">
@@ -34,12 +36,12 @@ export default function Sidebar() {
       </div>
 
       <nav className="flex flex-col gap-0.5">
-        {nav.map(({ label, href, icon: Icon }) => {
+        {nav.filter(item => item.href !== "/jobs/new" || canWrite).map(({ label, href, icon: Icon }) => {
           const active = pathname === href || (href !== "/" && pathname.startsWith(href));
           return (
             <Link
               key={href}
-              href={href}
+              href={`${href}?team_id=${scope.teamID}`}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 ${
                 active
                   ? "bg-indigo-50 text-[#6366F1]"

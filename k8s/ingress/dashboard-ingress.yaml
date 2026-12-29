@@ -4,6 +4,9 @@ metadata:
   name: dashboard-ingress
 spec:
   ingressClassName: nginx
+  tls:
+    - hosts: [dashboard.scheduler.local]
+      secretName: scheduler-dashboard-tls
   rules:
     - host: dashboard.scheduler.local
       http:

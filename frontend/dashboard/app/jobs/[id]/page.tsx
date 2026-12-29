@@ -1,8 +1,9 @@
 "use client";
 
-import { use, useEffect, useState, useCallback, useTransition } from "react";
+import { use, useEffect, useState, useCallback, useTransition, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, XCircle, Clock, RefreshCw, CheckCircle2, CircleX } from "lucide-react";
+import { useAccess } from "../../components/AccessProvider";
 import { getJob, cancelJob } from "../../lib/api";
 import { Job } from "../../lib/types";
 import Navbar from "../../components/Navbar";
@@ -24,7 +25,6 @@ function DetailRow({ label, value }: { label: string; value: React.ReactNode }) 
   );
 }
 
-const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
 
 const STATUS_ICON = {
   completed: <CheckCircle2 size={16} className="text-[#10B981]" />,
@@ -37,38 +37,44 @@ const STATUS_ICON = {
 export default function JobDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
+  const {scope,canWrite} = useAccess();
+  const alive = useRef(true);
+  useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[]);
   const [job, setJob] = useState<Job | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const fetchJob = useCallback(async () => {
+  const fetchJob = useCallback(async (signal?: AbortSignal) => {
     try {
-      const data = await getJob(id);
+      const data = await getJob(id, scope, signal);
+      if (signal?.aborted || !alive.current) return;
       setJob(data);
       setError(null);
     } catch (e) {
+      if (signal?.aborted || !alive.current) return;
+      setJob(null);
       setError(e instanceof Error ? e.message : "Failed to fetch job");
     } finally {
       setLoading(false);
     }
-  }, [id]);
+  }, [id,scope]);
 
   useEffect(() => {
-    fetchJob();
-    const interval = setInterval(() => {
-      if (job && TERMINAL_STATUSES.has(job.status)) return;
-      fetchJob();
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [fetchJob, job?.status]);
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {await fetchJob(controller.signal);if (!controller.signal.aborted) timer=setTimeout(refresh,5000);}
+    void refresh();
+    return ()=>{controller.abort();clearTimeout(timer);};
+  }, [fetchJob]);
 
   function handleCancel() {
     setCancelError(null);
     startTransition(async () => {
       try {
-        await cancelJob(id);
+        await cancelJob(id, scope);
+        if (!alive.current) return;
         await fetchJob();
       } catch (e) {
         setCancelError(e instanceof Error ? e.message : "Failed to cancel");
@@ -100,7 +106,7 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
     );
   }
 
-  const canCancel = job.status === "pending";
+  const canCancel = canWrite && job.status === "pending";
   const duration = Math.round(
     (new Date(job.updated_at).getTime() - new Date(job.created_at).getTime()) / 1000,
   );
@@ -153,6 +159,7 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
           <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
             <h2 className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide mb-1">Details</h2>
             <DetailRow label="Status"       value={<StatusBadge status={job.status} />} />
+            <DetailRow label="Application" value={job.application_name} />
             <DetailRow label="Type"         value={job.type} />
             <DetailRow label="Retries"      value={`${job.retry_count} / ${job.max_retries}`} />
             <DetailRow label="Timeout"      value={`${job.timeout_seconds}s`} />

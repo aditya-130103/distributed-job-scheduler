@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Job } from "../lib/types";
 import { Loader2 } from "lucide-react";
 
-export default function RunningJobs({ jobs }: { jobs: Job[] }) {
+export default function RunningJobs({ jobs, pendingCount }: { jobs: Job[]; pendingCount: number }) {
   const [now, setNow] = useState(0);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -20,7 +20,7 @@ export default function RunningJobs({ jobs }: { jobs: Job[] }) {
           🎉
         </div>
         <p className="text-sm font-medium text-[#111827]">No running jobs</p>
-        <p className="text-xs text-[#6B7280]">{jobs.filter((j) => j.status === "pending").length} jobs waiting</p>
+        <p className="text-xs text-[#6B7280]">{pendingCount} jobs waiting</p>
       </div>
     );
   }
@@ -34,7 +34,7 @@ export default function RunningJobs({ jobs }: { jobs: Job[] }) {
         return (
           <Link
             key={job.id}
-            href={`/jobs/${job.id}`}
+            href={`/jobs/${job.id}?team_id=${job.team_id}`}
             className="flex items-center gap-3 p-3 rounded-xl border border-[#E5E7EB] hover:border-indigo-200 hover:bg-indigo-50/30 transition-all group"
           >
             <div className="w-8 h-8 rounded-lg bg-[#DBEAFE] flex items-center justify-center shrink-0">

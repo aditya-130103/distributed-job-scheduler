@@ -18,6 +18,9 @@ spec:
           imagePullPolicy: Never
           ports:
             - containerPort: 3001
+              name: http
+            - containerPort: 9090
+              name: metrics
           env:
             - name: DB_USER
               valueFrom:
@@ -54,6 +57,32 @@ spec:
                 configMapKeyRef:
                   name: app-config
                   key: REDIS_PORT
+            - name: AUTH_PUBLIC_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: AUTH_PUBLIC_URL
+            - name: AUTH_ALLOW_HTTP
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: AUTH_ALLOW_HTTP
+            - name: OIDC_ISSUER_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: OIDC_ISSUER_URL
+            - name: OIDC_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: OIDC_CLIENT_ID
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: scheduler-auth
+                  key: OIDC_CLIENT_SECRET
+                  optional: true
           resources:
             requests:
               cpu: 50m

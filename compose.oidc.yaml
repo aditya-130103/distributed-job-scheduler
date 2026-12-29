@@ -1,0 +1,23 @@
+# Optional LOCAL development identity provider; do not use start-dev for hosting.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Set a local Keycloak admin password}
+      KC_HOSTNAME: http://localhost:18081
+    ports:
+      - "127.0.0.1:18081:8080"
+    volumes:
+      - ./dev/keycloak/scheduler-realm.json:/opt/keycloak/data/import/scheduler-realm.json:ro
+      - keycloak-data:/opt/keycloak/data
+  api-service:
+    environment:
+      AUTH_PUBLIC_URL: http://localhost:3000
+      AUTH_ALLOW_HTTP: "true"
+      OIDC_ISSUER_URL: http://localhost:18081/realms/scheduler
+      OIDC_CLIENT_ID: scheduler-dashboard
+      OIDC_BACKCHANNEL_URL: http://keycloak:8080
+volumes:
+  keycloak-data:

@@ -1,6 +1,6 @@
 "use client";
 
-import { Job, JobStatus } from "../lib/types";
+import { DashboardStats, JobStatus } from "../lib/types";
 
 const STATUS_COLORS: Record<JobStatus, string> = {
   pending:   "#F59E0B",
@@ -20,13 +20,8 @@ const STATUS_LABELS: Record<JobStatus, string> = {
 
 const ORDER: JobStatus[] = ["running", "pending", "completed", "failed", "cancelled"];
 
-export default function QueueOverview({ jobs }: { jobs: Job[] }) {
-  const total = jobs.length;
-
-  const counts = jobs.reduce<Record<JobStatus, number>>(
-    (acc, job) => { acc[job.status] = (acc[job.status] ?? 0) + 1; return acc; },
-    { pending: 0, running: 0, completed: 0, failed: 0, cancelled: 0 },
-  );
+export default function QueueOverview({ counts }: { counts: DashboardStats }) {
+  const total = counts.total;
 
   if (total === 0) {
     return (

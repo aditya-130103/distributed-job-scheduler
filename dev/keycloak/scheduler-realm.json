@@ -1,0 +1,25 @@
+{
+  "realm": "scheduler",
+  "enabled": true,
+  "displayName": "Scheduler local login",
+  "registrationAllowed": false,
+  "clients": [
+    {
+      "clientId": "scheduler-dashboard",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "http://localhost:3000/api/auth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:3000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      }
+    }
+  ]
+}

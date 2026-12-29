@@ -42,3 +42,5 @@ spec:
                 configMapKeyRef:
                   name: app-config
                   key: DB_PORT
+            # For legacy cutover only: add MIGRATION_TARGET="7" before first run.
+            # Remove it after explicit ownership mapping; see docs/TEAM-ACCESS.md.
