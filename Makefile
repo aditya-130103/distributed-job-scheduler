@@ -1,4 +1,13 @@
-.PHONY: up down restart logs frontend clean help
+.PHONY: up down restart logs frontend clean help test integration
+.DEFAULT_GOAL := up
+
+## Run backend unit tests and vet; integration cases skip if fixture env is absent
+test:
+	bash test/check.sh
+
+## Require disposable PostgreSQL/Redis fixtures and run all backend checks
+integration:
+	bash test/check.sh --integration
 
 ## Start the full backend stack (postgres, redis, api, worker, notifier)
 up:
@@ -38,4 +47,6 @@ help:
 	@echo "  make logs      — follow logs for all services"
 	@echo "  make frontend  — run Next.js dev server on :3000"
 	@echo "  make clean     — stop all services and wipe volumes"
+	@echo "  make test      — backend tests and vet"
+	@echo "  make integration — require TEST_DATABASE_URL and TEST_REDIS_ADDR"
 	@echo ""

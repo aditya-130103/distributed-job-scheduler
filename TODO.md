@@ -2,19 +2,23 @@
 
 ## First milestone: durable publication and safe claims
 
-Design: [Architecture and job delivery](docs/ARCHITECTURE.md). These changes are proposed; current workers read Redis and do not poll PostgreSQL.
+Implemented design: [Architecture and job delivery](docs/ARCHITECTURE.md). Workers read Redis identifiers and claim specific PostgreSQL attempts; the dispatcher polls the outbox. See [tests and rollout](docs/DURABLE-DISPATCH.md).
 
-- [ ] Add integration scenarios for Redis publication failure, transaction rollback, dispatcher restart, duplicate events, stale attempts, and cancellation races
-- [ ] Commit job creation and an outbox event in one PostgreSQL transaction
-- [ ] Add bounded, retryable outbox dispatch with safe multi-replica claims; allow API submission during Redis outages
-- [ ] Read authoritative job data and atomically claim the expected attempt before execution; enforce compatible cancellation/edit rules
-- [ ] Persist retry/DLQ events with state changes and acknowledge only after the required durable transition succeeds
+- [x] Add integration scenarios for Redis publication failure, transaction rollback, dispatcher restart, duplicate events, stale attempts, and cancellation races
+- [x] Commit job creation and an outbox event in one PostgreSQL transaction
+- [x] Add bounded, retryable outbox dispatch with safe multi-replica claims; allow API startup/submission during Redis outages
+- [x] Read authoritative job data and atomically claim the expected attempt before execution; enforce compatible cancellation/edit rules
+- [x] Persist retry/DLQ events with state changes and acknowledge only after the required durable transition succeeds
+- [x] Bound worker concurrency, enforce job deadlines, and drain active jobs during normal shutdown
+- [x] Add required-fixture CI checks and configure KEDA for unread lag
 
 ## Next: execution recovery and operation
 
-- [ ] Add worker leases/heartbeats, fenced completion, and Redis pending-entry reclamation
+- [ ] Add worker leases/heartbeats and Redis pending-entry reclamation; execution-token fencing exists, but abandoned claims are not yet recovered
 - [ ] Reconcile durable jobs after loss of already-published Redis entries; define safe stream retention
-- [ ] Bound worker/notifier concurrency, enforce job deadlines, and implement shutdown draining
+- [ ] Persist webhook deliveries and bound notifier concurrency/retries/shutdown
+- [ ] Add delayed job retries, explicit zero-retry submission semantics, and attempt history
+- [ ] Test KEDA scale-up/down under load with bounded execution slots and recovery
 - [ ] PersistentVolumeClaim or managed Postgres plus backup/restore — current Kubernetes pod replacement loses local data
 - [ ] Liveness and Readiness probes on all deployments
 - [ ] Namespace isolation — move all resources to a dedicated `job-scheduler` namespace

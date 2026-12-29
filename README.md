@@ -36,7 +36,7 @@ A distributed job scheduling system built with Go microservices, deployed on Kub
 |------|---------|
 | Docker Desktop | [docker.com](https://www.docker.com/products/docker-desktop) |
 | Node.js ≥ 20 | `brew install node` |
-| Go ≥ 1.22 | `brew install go` (only needed for local dev outside Docker) |
+| Go ≥ 1.25 | `brew install go` (only needed for local dev outside Docker) |
 
 ### Run the full stack
 
@@ -81,50 +81,29 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────────┐
-│                      Browser                            │
-│                  localhost:3000                         │
-└─────────────────────┬───────────────────────────────────┘
-                      │ HTTP
-              ┌───────▼────────┐
-              │    Frontend    │  Next.js 16 + TailwindCSS
-              │  (port 3000)   │
-              └───────┬────────┘
-                      │ HTTP (localhost:3001)
-              ┌───────▼────────┐
-              │  API Service   │  Go · port 3001
-              │                │  REST API + Prometheus metrics
-              └───┬────────┬───┘
-                  │        │
-           INSERT │        │ XADD → jobs stream
-                  │        │
-        ┌─────────▼─-┐  ┌───▼──────────────────┐
-        │ PostgreSQL │  │       Redis          │
-        │ port 5432  │  │    streams: jobs     │
-        └─────────▲─-┘  │      jobs:dlq        │
-                  │     └───┬──────────────┬───┘
-           UPDATE │         │ XREAD        │ XREAD
-                  │   ┌─────▼──────┐  ┌───▼────────────--──┐
-                  │   │   Worker   │  │    Notifier        │
-                  └───│  Service   │  │    Service         │
-                      │ (1–5 pods) │  │  (port 3002 /      │
-                      │  KEDA HPA  │  │   metrics only)    │
-                      └────────────┘  └────────────────────┘
+```mermaid
+flowchart LR
+    App[Application or dashboard] --> API
+    API -->|Transaction: job plus event| PG[PostgreSQL]
+    PG --> Dispatcher[Outbox dispatcher inside API]
+    Dispatcher --> Redis[Redis Streams]
+    Redis --> Worker[Bounded workers]
+    Worker -->|Claim and commit outcome| PG
+    Redis --> Notifier[Failure notifier]
 ```
 
 ### Current data flow
 
-1. Browser calls `POST /jobs` on the API service.
-2. API service writes the job to PostgreSQL (`status=pending`), then independently publishes a full job snapshot to the `jobs` Redis stream. A failed Redis publication is logged, but the API still returns 201.
-3. Workers wait on `XREADGROUP` for new entries in the `workers` consumer group. They execute the Redis snapshot without first reading or claiming the PostgreSQL row. The executor does not currently set `running`.
-4. Each received entry starts an execution goroutine; there is no bounded pool or wait for a free execution slot. After execution, the worker updates PostgreSQL and immediately requeues failures until retries are exhausted.
-5. Exhausted failures are written to `jobs:dlq`; the notifier attempts failure callbacks. Successful jobs have no callback today. Worker XACK clears pending-delivery tracking, not the stream entry itself, and can currently happen even after a failed database/publication operation.
-6. KEDA configuration watches pending entries and targets 1–5 worker replicas. Consumer groups track abandoned entries, but this implementation has no reclaim loop.
+1. POST /jobs commits the job and an outbox event together, then returns 201. Redis need not be available for submission or API startup.
+2. The embedded dispatcher claims due events in bounded batches, publishes them to Redis, and records confirmation. Failed publications retry with backoff; expired dispatcher claims can be replayed after restart.
+3. A free worker slot reads a Redis message and atomically claims the matching pending attempt in PostgreSQL. The worker executes the current database payload, not an old stream snapshot.
+4. Success, retry, or exhausted failure is recorded in a database transaction. Retry/failure publication events commit with that transition. The delivery is acknowledged only after durable outcome handling.
+5. The notifier consumes jobs:dlq and attempts failure callbacks. Success callbacks and durable notification recovery remain future work.
+6. KEDA configuration targets unread consumer-group lag, which is compatible with workers fetching only when execution slots are free.
 
-Workers do **not** poll PostgreSQL for unfinished jobs. PostgreSQL stores job records; Redis delivers work. Consequently, a job that never reaches Redis can remain pending indefinitely.
+The outbox guarantees retryable publication while PostgreSQL remains intact; external effects are not exactly-once. Automatic recovery of abandoned running jobs, Redis data-loss reconciliation, and reliable callbacks are still pending. Dispatcher claims expire after 60 seconds, so recovery after an interrupted publication may include that delay.
 
-The proposed first reliability milestone is a **transactional outbox plus atomic worker claims**: commit the job and publication event together, retry dispatch from PostgreSQL, and claim the current job attempt before executing it. This is not implemented yet. See [Architecture and job delivery](docs/ARCHITECTURE.md) for the current/proposed flows and the alternative of a PostgreSQL-only queue.
+See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Upgrading from the old worker requires migration 000003 and a coordinated API/worker deployment.
 
 ### Services
 
@@ -134,7 +113,7 @@ The proposed first reliability milestone is a **transactional outbox plus atomic
 | worker-service | Go | — | Job execution, retry logic |
 | notifier-service | Go | — | DLQ consumer, webhook delivery |
 | frontend | Next.js | 3000 | Dashboard UI |
-| postgres | PostgreSQL 15 | 5432 | Job state store |
+| postgres | PostgreSQL 16 | 5432 | Job state store |
 | redis | Redis 7 | 6379 | Job queue (Redis Streams) |
 
 ---
@@ -144,12 +123,12 @@ The proposed first reliability milestone is a **transactional outbox plus atomic
 | Type | Payload | Behaviour |
 |---|---|---|
 | `noop` | `{}` | Completes immediately, no-op |
-| `http_call` | `{"url": "https://..."}` | GET request to the URL; fails if connection error |
+| `http_call` | `{"url": "https://..."}` | GET request; fails on non-2xx, transport error, or deadline |
 | `shell` | `{"command": "echo hi"}` | Runs via `sh -c`; fails on non-zero exit |
 
-**Default values** when not provided: `max_retries=3`, `timeout_seconds=30`.
+**Default values** when omitted or zero on creation: `max_retries=3`, `timeout_seconds=30`. Deadlines are enforced with a maximum of 3600 seconds. `WORKER_CONCURRENCY` defaults to 8 execution slots per worker.
 
-**Retry logic:** on failure, if `retry_count < max_retries` the job is re-queued onto the `jobs` stream. Once `retry_count == max_retries` it moves to `jobs:dlq` and status becomes `failed`.
+**Retry logic:** a failure with retries remaining commits the next pending attempt and a `jobs` outbox event together. Exhausted failure commits `failed` plus a `jobs:dlq` event. Job retries are immediate; publication failures use backoff. Worker shutdown stops fetching and allows 20 seconds for active work to drain.
 
 ---
 
@@ -161,7 +140,7 @@ The proposed first reliability milestone is a **transactional outbox plus atomic
 | kind | ≥ 0.24 | `brew install kind` |
 | kubectl | ≥ 1.28 | `brew install kubectl` |
 | helm | ≥ 3.14 | `brew install helm` |
-| Go | ≥ 1.22 | Only needed for local dev |
+| Go | ≥ 1.25 | Only needed for local dev |
 
 > **Docker VMM Beta** (Docker Desktop → Settings → Beta Features) must be **off**. When enabled, `buildx` writes images to an isolated VM store that `kind load docker-image` cannot access. With it off, use `DOCKER_BUILDKIT=0 docker build` (legacy builder) to write to the standard daemon store.
 
@@ -430,9 +409,13 @@ PUT /jobs/{id}
 Content-Type: application/json
 ```
 
+Editable fields are `payload`, `max_retries`, `timeout_seconds`, and `callback_url`. Updates are accepted only while the job is pending before its first execution (`retry_count=0`); running, retried, and terminal jobs return `409 Conflict`. Status and retry count cannot be edited directly.
+
 ---
 
 ## Database Schema
+
+The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and the `job_outbox` table; see [architecture](docs/ARCHITECTURE.md) for ownership and publication semantics.
 
 ```sql
 CREATE TABLE jobs (
@@ -444,7 +427,7 @@ CREATE TABLE jobs (
     retry_count     INT          NOT NULL DEFAULT 0,
     timeout_seconds INT          NOT NULL DEFAULT 30,
     callback_url    TEXT,
-    error_message   TEXT,                          -- set on final failure
+    error_message   TEXT,                          -- latest failed attempt; cleared on success
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -463,12 +446,18 @@ Each Go service exposes `/metrics` (Prometheus format).
 | Metric | Service | Description |
 |---|---|---|
 | `jobs_submitted_total` | api-service | Counter by job type |
+| `outbox_publications_total` | api-service | Successful Redis publications, including duplicates |
+| `outbox_publication_failures_total` | api-service | Failed or uncertain publication attempts |
+| `outbox_pending_events` | api-service | Shared database backlog awaiting publication |
+| `outbox_oldest_pending_seconds` | api-service | Age of oldest unpublished event |
 | `jobs_processed_total` | worker-service | Counter by job type |
 | `jobs_failed_total` | worker-service | Counter by job type |
 | `job_duration_seconds` | worker-service | Histogram by job type |
 | `http_request_duration_seconds` | api-service | Histogram by method/path/status |
 
 ServiceMonitor resources in `k8s/prometheus/` configure scraping. The `release: prometheus` label on each ServiceMonitor matches the default kube-prometheus-stack selector.
+
+Outbox backlog gauges report the same database state from every API replica; aggregate them with `max` rather than `sum`.
 
 ### Grafana dashboard
 
@@ -491,7 +480,7 @@ histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))
 
 ## Autoscaling (KEDA)
 
-The worker Deployment is scaled by KEDA based on the pending entry count in the `jobs` Redis stream:
+The KEDA configuration targets unread consumer-group lag in the `jobs` Redis stream. Pending entries alone would hide waiting work now that execution slots are bounded. Live scaling with this change has not yet been benchmarked:
 
 ```yaml
 minReplicaCount: 1
@@ -501,7 +490,8 @@ triggers:
     metadata:
       stream: jobs
       consumerGroup: workers
-      pendingEntriesCount: "10"   # scale up when > 10 unprocessed messages
+      lagCount: "10"               # target average unread backlog per replica
+      activationLagCount: "0"
 ```
 
 Polling interval is 30s, cooldown 300s. To watch scaling in action:
@@ -515,6 +505,8 @@ kubectl get pods -l app=worker-service --watch
 ---
 
 ## Redeploying After Changes
+
+For the first outbox upgrade, follow the [coordinated migration steps](docs/DURABLE-DISPATCH.md). Old workers cannot consume the new identifier-only messages; do not mix old and new binaries.
 
 The full loop for any service change:
 
@@ -564,6 +556,10 @@ kind export kubeconfig --name multi-node-cluster
 
 ---
 
+## Backend checks
+
+`make test` runs race tests and vet across the Go modules. `make integration` requires disposable PostgreSQL and Redis fixtures and fails if they are unavailable. See [fixture setup and covered failure scenarios](docs/DURABLE-DISPATCH.md). GitHub Actions runs the integration target on pushes and pull requests.
+
 ## Project Structure
 
 ```
@@ -571,7 +567,9 @@ distributed-job-scheduler/
 ├── backend/
 │   ├── api-service/        # Go REST API (port 3001)
 │   │   ├── main.go         # HTTP server, routes
-│   │   ├── handlers.go     # Request handlers + middleware
+│   │   ├── handlers.go     # Request handlers + guarded edits/cancellation
+│   │   ├── submission.go   # Job + outbox transaction
+│   │   ├── outbox.go       # Retryable, fenced publication
 │   │   ├── models.go       # Job struct
 │   │   ├── db.go           # PostgreSQL connection
 │   │   ├── redis.go        # Redis connection
@@ -579,8 +577,9 @@ distributed-job-scheduler/
 │   │   └── Dockerfile
 │   ├── worker-service/     # Go job executor
 │   │   ├── main.go         # Redis stream consumer setup
-│   │   ├── consumer.go     # XREAD loop
-│   │   ├── executor.go     # noop / http_call / shell logic + retry
+│   │   ├── consumer.go     # Bounded XREADGROUP slots and acknowledgement
+│   │   ├── jobs.go         # Atomic claims and outcome/outbox transactions
+│   │   ├── executor.go     # Task execution with deadlines
 │   │   ├── db.go
 │   │   ├── redis.go
 │   │   ├── metrics.go
@@ -596,7 +595,9 @@ distributed-job-scheduler/
 │   │   ├── main.go         # golang-migrate entry point
 │   │   ├── migrations/
 │   │   │   ├── 000001_create_jobs_table.up.sql
-│   │   │   └── 000002_add_error_message.up.sql
+│   │   │   ├── 000002_add_error_message.up.sql
+│   │   │   ├── 000003_add_job_outbox.up.sql
+│   │   │   └── 000003_add_job_outbox.down.sql
 │   │   └── Dockerfile
 │   └── docker-compose.yaml # Local dev (no k8s)
 ├── frontend/

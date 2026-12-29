@@ -1,51 +1,49 @@
 # Requirements and implementation scope
 
-Updated 2026-12-29. This document separates working capabilities from planned guarantees. See [Architecture and job delivery](ARCHITECTURE.md) for the current code path, proposed outbox, and the PostgreSQL-polling alternative.
+Updated 2026-12-29. See [architecture](ARCHITECTURE.md) for the implemented flow and [tests/rollout](DURABLE-DISPATCH.md) for validation and upgrading.
 
 ## Purpose
 
-Build a durable background-job service for Go applications: accept work asynchronously, execute it with controlled concurrency, persist its outcome, and notify the caller. The current repository is a development implementation; the reliability requirements below are not yet complete.
+Build a durable background-job service for Go applications: accept work asynchronously, execute with controlled concurrency, persist outcomes, and notify callers. This is still a development implementation with explicit recovery and security gaps.
 
-## Current implementation
+## Implemented first milestone
 
-| Component | Implemented behavior |
+- [x] Commit the job and outbox event together; return success after commit.
+- [x] Publish with bounded dispatch batches, jittered backoff, expiring ownership, and multi-replica claim coordination.
+- [x] Permit API startup/submission during Redis outages and expose publication/backlog metrics.
+- [x] Carry stable event/job/attempt identifiers and claim the matching PostgreSQL attempt atomically before execution.
+- [x] Use current database payload/settings; restrict edits and cancellation to eligible states.
+- [x] Persist retry/DLQ events with state transitions; acknowledge only after durable outcome handling.
+- [x] Bound worker concurrency, enforce HTTP/direct-subprocess deadlines, and drain active jobs for a bounded shutdown interval.
+- [x] Add race-enabled PostgreSQL/Redis integration tests and a required-fixture CI target.
+
+## Current service contracts
+
+| Component | Behavior |
 |---|---|
-| API | Submit/list/read/update/cancel endpoints; writes PostgreSQL, then independently publishes a full job snapshot to Redis |
-| Worker | Reads new entries from the Redis workers consumer group; executes noop, HTTP GET, or shell tasks in goroutines; updates PostgreSQL afterward |
-| Retry/DLQ | Immediate retry publication; failed jobs go to jobs:dlq after configured retries are exhausted |
-| Notifier | Failure-only webhook attempts; limited in-memory retry delays |
-| Dashboard | Submission, job views, cancellation, and periodic HTTP polling |
-| Deployment | Compose, Kubernetes manifests, KEDA/CPU-HPA examples, Prometheus metrics, and Grafana configuration |
+| API | Submit/list/read/edit/cancel jobs; transactional submission; embedded outbox dispatcher |
+| Worker | Read Redis identifiers, claim current PostgreSQL attempt, execute noop/HTTP GET/shell, commit outcome before acknowledgement |
+| Retry/DLQ | Immediate job retries published through outbox; exhausted failures create jobs:dlq events |
+| Notifier | Failure-only callbacks with a limited in-memory retry loop; durable notification recovery remains incomplete |
+| Dashboard | Submission, job views, cancellation, periodic HTTP polling |
+| Deployment | Compose, Kubernetes manifests, KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
 
-No worker polls PostgreSQL for uncompleted jobs. There is no scheduler-service, execution-claim mechanism, automatic pending-entry recovery, implemented job deadline, or bounded worker pool. Redis consumer groups track pending delivery; the current code does not automatically reclaim it after a crash.
+Workers do not poll PostgreSQL for unfinished jobs. The dispatcher polls the outbox. Automatic abandoned-worker recovery and reconstruction after Redis data loss are not implemented.
 
-## First milestone: durable publication and safe claims — proposed
+## Next reliability requirements
 
-- [ ] Commit job creation and an outbox event in one PostgreSQL transaction; return success only after commit.
-- [ ] Publish outbox events through a bounded, restartable dispatcher with backoff and safe coordination across replicas.
-- [ ] Permit durable acceptance during a Redis outage while reporting degraded dispatch.
-- [ ] Carry stable event/job/attempt identifiers and atomically claim the corresponding eligible PostgreSQL job before execution.
-- [ ] Make cancellation and edits consistent with claim/state-transition rules.
-- [ ] Persist retries and their publication events together; acknowledge deliveries only after the required durable transition succeeds.
-- [ ] Test transaction rollback, Redis outage/recovery, dispatcher restart, duplicate publication, stale events, and cancellation races using real PostgreSQL/Redis fixtures.
-
-This milestone does not guarantee completion after a worker dies mid-execution or recovery of messages already confirmed published and subsequently lost by Redis. Those require the recovery mechanisms below. External HTTP/shell effects are not exactly-once.
-
-## Following reliability requirements — not yet implemented
-
-- Worker leases/heartbeats, fenced completion, abandoned-delivery reclamation, and durable-state reconciliation after Redis loss.
-- Bounded worker/notifier concurrency, capacity-aware reads, enforced deadlines, and shutdown that drains or leaves recoverable work.
-- Durable delayed retries with jitter, explicit retryability rules, attempt history, and controlled manual replay.
-- Persisted completion/failure notifications with stable event IDs, signatures, delivery history, and receiver deduplication guidance.
-- Persistent data stores, safe stream retention, repeatable migrations, and tested restore procedures.
-- Authentication, tenant authorization, submission idempotency, validated task payloads, request limits, and controlled outbound destinations. Shared/public deployments must not expose unrestricted shell execution.
-- Server-side pagination, bounded telemetry labels, backlog/recovery metrics, and operational runbooks.
+- Worker leases/heartbeats, fenced recovery, abandoned-entry reclamation, and durable-state reconciliation after Redis data loss.
+- Durable delayed job retries with jitter, explicit retryability policy, attempt history, and controlled manual replay. Publication backoff already exists; job retry backoff is a separate feature.
+- Bounded notifier concurrency and persisted completion/failure deliveries with signatures, stable event IDs, and receiver deduplication guidance.
+- Persistent data stores, tested restore, safe stream/outbox retention, readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
+- Authentication, tenant authorization, submission idempotency, per-type payload validation, and controlled outbound destinations. Public/shared deployments must not expose unrestricted shell execution.
+- Server-side pagination, bounded telemetry labels, and recovery runbooks.
 
 ## Application integration target
 
-A caller should be able to submit a named task, receive a job ID, inspect its state/result/attempts, cancel where permitted, and receive a signed terminal event. A Go client and registered-handler API can make these operations reusable outside this repository.
+A caller should submit a named task, receive a job ID, inspect state/results/attempts, cancel when permitted, and receive a signed terminal event. A Go client and registered-handler API can make this reusable outside the repository.
 
-Current example request:
+Current request example:
 
 ```json
 {
@@ -57,10 +55,10 @@ Current example request:
 }
 ```
 
-Today the HTTP task is a GET, the timeout value is stored but not enforced, and the callback is used only for exhausted failures. Method/headers/body support, enforced deadlines, and success callbacks must not be inferred from this example.
+The HTTP task performs GET and treats non-2xx as failure. Deadlines are enforced; timeout 0 on creation selects the 30-second default. Creation still treats max_retries=0 as the default of three; distinguishing omitted versus explicit zero remains a follow-up API change. Callbacks are only for exhausted failures. Method/headers/body support and success callbacks must not be inferred from this example.
 
 ## Deferred scope
 
-Add delayed execution and cron only after the reliable queue is demonstrated. Priority/fairness, dependency chains, SSE, and a separate scheduler process should follow concrete needs. Durable workflow replay, workflow signals, and a Temporal-style orchestration SDK are outside the initial project scope.
+Delayed scheduling and cron follow reliable queue recovery. Priorities/fairness, dependencies, SSE, and a scheduler process should follow concrete demand. Workflow replay, signals, and a Temporal-style SDK are outside the initial project scope.
 
-The current plan retains Redis Streams. A PostgreSQL-only queue is a valid alternative if reducing components becomes the goal; adopting it would replace Redis job delivery rather than add an unrelated second consumer path.
+A PostgreSQL-only queue remains a valid alternative if reducing components becomes the objective. It would replace Redis job delivery rather than add an unrelated second consumer path.
