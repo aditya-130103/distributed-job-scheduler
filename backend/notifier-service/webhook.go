@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -30,14 +30,20 @@ func sendWebhook(callbackURL string, payload WebhookPayload) error {
 func sendWebhookWithRetry(callbackURL string, payload WebhookPayload) error {
 	var err error
 	for attempt := 1; attempt <= 3; attempt++ {
+		started := time.Now()
+		slog.Info("callback.started", "job_id", payload.JobID, "callback_attempt", attempt)
 		err = sendWebhook(callbackURL, payload)
 		if err == nil {
 			webhooksSentTotal.Inc()
+			slog.Info("callback.delivered", "job_id", payload.JobID, "callback_attempt", attempt,
+				"duration_ms", time.Since(started).Milliseconds())
 			return nil
 		}
-		log.Printf("webhook attempt %d failed: %v", attempt, err)
+		slog.Warn("callback.attempt_failed", "job_id", payload.JobID, "callback_attempt", attempt,
+			"duration_ms", time.Since(started).Milliseconds(), "error", logError(err), "will_retry", attempt < 3)
 		time.Sleep(time.Duration(attempt*attempt) * time.Second)
 	}
 	webhooksFailedTotal.Inc()
+	slog.Error("callback.exhausted", "job_id", payload.JobID, "attempts", 3, "delivery_persisted", false)
 	return err
 }

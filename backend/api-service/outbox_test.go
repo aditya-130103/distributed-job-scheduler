@@ -117,7 +117,7 @@ func TestDispatcherReplaysAfterPublishBeforeConfirmation(t *testing.T) {
 	if err != nil || len(events) != 1 {
 		t.Fatalf("claim: %v %v", events, err)
 	}
-	if err := first.publish(ctx, events[0]); err != nil {
+	if _, err := first.publish(ctx, events[0]); err != nil {
 		t.Fatal(err)
 	}
 	// Simulate death after Redis accepts the event but before SQL confirmation.
@@ -178,7 +178,7 @@ func TestConcurrentDispatchClaimsAndStaleOwner(t *testing.T) {
 	if err != nil || len(next) != 1 {
 		t.Fatalf("reclaim: %v %v", next, err)
 	}
-	if err := dispatcher.finishPublication(ctx, old, nil); err != nil {
+	if err := dispatcher.finishPublication(ctx, old, "1-0", nil); err != nil {
 		t.Fatal(err)
 	}
 	var token string

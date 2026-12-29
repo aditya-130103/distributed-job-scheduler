@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
@@ -30,7 +30,11 @@ func writeJSON(w http.ResponseWriter, code int, data any) {
 
 func middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestID := uuid.NewString()
+		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, requestID))
+		w.Header().Set("X-Request-ID", requestID)
 		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 
@@ -45,10 +49,33 @@ func middleware(next http.Handler) http.Handler {
 		}
 		start := time.Now()
 		rw := &responseWriter{ResponseWriter: w, status: http.StatusOK}
-		log.Println(r.Method, r.URL.Path)
 		next.ServeHTTP(rw, r)
-		httpRequestDuration.WithLabelValues(r.Method, r.URL.Path, strconv.Itoa(rw.status)).Observe(time.Since(start).Seconds())
+		route := r.Pattern
+		if route == "" {
+			route = "unmatched"
+		}
+		httpRequestDuration.WithLabelValues(r.Method, route, strconv.Itoa(rw.status)).Observe(time.Since(start).Seconds())
+		level := slog.LevelInfo
+		if r.Method == http.MethodGet {
+			level = slog.LevelDebug
+		}
+		if rw.status >= 400 {
+			level = slog.LevelWarn
+		}
+		if rw.status >= 500 {
+			level = slog.LevelError
+		}
+		slog.Log(r.Context(), level, "http.request_completed", "request_id", requestID,
+			"method", r.Method, "route", route, "job_id", r.PathValue("id"),
+			"status_code", rw.status, "duration_ms", time.Since(start).Milliseconds())
 	})
+}
+
+type requestIDKey struct{}
+
+func requestID(r *http.Request) string {
+	value, _ := r.Context().Value(requestIDKey{}).(string)
+	return value
 }
 
 type responseWriter struct {
@@ -153,11 +180,14 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if err := persistJob(ctx, job); err != nil {
-		log.Printf("failed to accept job %s: %v", job.ID, err)
+		slog.Error("job.accept_failed", "job_id", job.ID, "request_id", requestID(r), "error", logError(err))
 		writeError(w, "failed to persist job", http.StatusInternalServerError)
 		return
 	}
 	jobsSubmittedTotal.WithLabelValues(job.Type).Inc()
+	slog.Info("job.accepted", "job_id", job.ID, "request_id", requestID(r), "job_type", job.Type,
+		"attempt", 0, "status", "pending", "max_retries", job.MaxRetries, "timeout_seconds", job.TimeoutSeconds,
+		"callback_configured", job.CallbackURL != "", "outbox_committed", true)
 
 	writeJSON(w, http.StatusCreated, job)
 }
@@ -218,7 +248,7 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request) {
         WHERE id=$5 AND status='pending' AND retry_count=0`,
 		req.Payload, req.MaxRetries, req.TimeoutSeconds, req.CallbackURL, id)
 	if err != nil {
-		log.Printf("update job %s: %v", id, err)
+		slog.Error("job.update_failed", "job_id", id, "request_id", requestID(r), "error", logError(err))
 		writeError(w, "failed to update job", http.StatusInternalServerError)
 		return
 	}
@@ -226,6 +256,7 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request) {
 		writeMutationConflict(ctx, w, id, "job can only be edited before its first execution")
 		return
 	}
+	slog.Info("job.updated", "job_id", id, "request_id", requestID(r))
 	writeJSON(w, http.StatusOK, map[string]any{"message": "job updated successfully"})
 }
 
@@ -241,7 +272,7 @@ func cancelJobHandler(w http.ResponseWriter, r *http.Request) {
 	tag, err := db.Exec(ctx, `UPDATE jobs SET status='cancelled', updated_at=now()
         WHERE id=$1 AND status='pending'`, id)
 	if err != nil {
-		log.Printf("cancel job %s: %v", id, err)
+		slog.Error("job.cancel_failed", "job_id", id, "request_id", requestID(r), "error", logError(err))
 		writeError(w, "failed to cancel job", http.StatusInternalServerError)
 		return
 	}
@@ -249,6 +280,7 @@ func cancelJobHandler(w http.ResponseWriter, r *http.Request) {
 		writeMutationConflict(ctx, w, id, "only pending jobs can be cancelled")
 		return
 	}
+	slog.Info("job.cancelled", "job_id", id, "request_id", requestID(r), "status", "cancelled")
 	writeJSON(w, http.StatusOK, map[string]any{"message": "job cancelled successfully"})
 }
 

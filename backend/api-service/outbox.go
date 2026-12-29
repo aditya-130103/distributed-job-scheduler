@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"math/rand/v2"
 	"time"
 
@@ -20,8 +20,9 @@ type outboxEvent struct {
 }
 
 type outboxDispatcher struct {
-	db    *pgxpool.Pool
-	redis *redis.Client
+	db       *pgxpool.Pool
+	redis    *redis.Client
+	recovery recoveryConfig
 }
 
 // claimEvents commits ownership before any network call to Redis. An expired
@@ -56,10 +57,10 @@ func (d *outboxDispatcher) claimEvents(ctx context.Context) ([]outboxEvent, erro
 	return events, rows.Err()
 }
 
-func (d *outboxDispatcher) publish(ctx context.Context, e outboxEvent) error {
+func (d *outboxDispatcher) publish(ctx context.Context, e outboxEvent) (string, error) {
 	fields := map[string]string{}
 	if err := json.Unmarshal(e.Payload, &fields); err != nil {
-		return fmt.Errorf("decode outbox payload: %w", err)
+		return "", fmt.Errorf("decode outbox payload: %w", err)
 	}
 	values := make(map[string]any, len(fields)+4)
 	for k, v := range fields {
@@ -71,7 +72,12 @@ func (d *outboxDispatcher) publish(ctx context.Context, e outboxEvent) error {
 	values["schema_version"] = "1"
 	// Never trim undelivered work by an arbitrary stream length. Retention must
 	// be coordinated with consumer progress and durable-state reconciliation.
-	return d.redis.XAdd(ctx, &redis.XAddArgs{Stream: e.Topic, Values: values}).Err()
+	messageID, err := d.redis.XAdd(ctx, &redis.XAddArgs{Stream: e.Topic, Values: values}).Result()
+	if err == nil {
+		slog.Info("outbox.published", "job_id", e.JobID, "event_id", e.ID, "attempt", e.Attempt,
+			"stream", e.Topic, "message_id", messageID, "publish_attempt", e.PublishAttempts)
+	}
+	return messageID, err
 }
 
 func publicationBackoff(attempt int) time.Duration {
@@ -79,18 +85,36 @@ func publicationBackoff(attempt int) time.Duration {
 	return ceiling/2 + time.Duration(rand.Int64N(int64(ceiling/2)+1))
 }
 
-func (d *outboxDispatcher) finishPublication(ctx context.Context, e outboxEvent, publishErr error) error {
+func (d *outboxDispatcher) finishPublication(ctx context.Context, e outboxEvent, messageID string, publishErr error) error {
 	if publishErr == nil {
-		_, err := d.db.Exec(ctx, `UPDATE job_outbox
-            SET published_at=now(), claim_token=NULL, claim_until=NULL, last_error=NULL
-            WHERE id=$1 AND claim_token=$2 AND published_at IS NULL`, e.ID, e.ClaimToken)
+		if messageID == "" {
+			return fmt.Errorf("cannot confirm publication without a Redis receipt")
+		}
+		tag, err := d.db.Exec(ctx, `UPDATE job_outbox
+            SET published_at=now(), redis_message_id=$3,
+                next_check_at=now()+($4 * interval '1 millisecond'), inspection_token=NULL,
+                claim_token=NULL, claim_until=NULL, last_error=NULL
+            WHERE id=$1 AND claim_token=$2 AND published_at IS NULL`,
+			e.ID, e.ClaimToken, messageID, d.recoverySettings().Grace.Milliseconds())
+		if err == nil {
+			if tag.RowsAffected() == 1 {
+				slog.Debug("outbox.confirmed", "job_id", e.JobID, "event_id", e.ID)
+			} else {
+				slog.Warn("outbox.confirmation_superseded", "job_id", e.JobID, "event_id", e.ID)
+			}
+		}
 		return err
 	}
-	_, err := d.db.Exec(ctx, `UPDATE job_outbox
+	delay := publicationBackoff(e.PublishAttempts)
+	tag, err := d.db.Exec(ctx, `UPDATE job_outbox
         SET available_at=now()+($3 * interval '1 millisecond'), last_error=$4,
             claim_token=NULL, claim_until=NULL
         WHERE id=$1 AND claim_token=$2 AND published_at IS NULL`,
-		e.ID, e.ClaimToken, publicationBackoff(e.PublishAttempts).Milliseconds(), publishErr.Error())
+		e.ID, e.ClaimToken, delay.Milliseconds(), publishErr.Error())
+	if err == nil && tag.RowsAffected() == 1 {
+		slog.Warn("outbox.retry_scheduled", "job_id", e.JobID, "event_id", e.ID, "attempt", e.Attempt,
+			"stream", e.Topic, "publish_attempt", e.PublishAttempts, "retry_delay_ms", delay.Milliseconds(), "error", logError(publishErr))
+	}
 	return err
 }
 
@@ -99,26 +123,32 @@ func (d *outboxDispatcher) dispatchOnce(ctx context.Context) (int, error) {
 	events, err := d.claimEvents(claimCtx)
 	cancel()
 	if err != nil {
+		slog.Error("outbox.claim_failed", "error", logError(err))
 		return 0, err
 	}
 	var failures []error
 	for _, e := range events {
+		slog.Debug("outbox.claimed", "job_id", e.JobID, "event_id", e.ID, "attempt", e.Attempt, "publish_attempt", e.PublishAttempts)
 		if err := ctx.Err(); err != nil {
 			return len(events), err
 		}
 		publishCtx, stop := context.WithTimeout(ctx, 2*time.Second)
-		publishErr := d.publish(publishCtx, e)
+		messageID, publishErr := d.publish(publishCtx, e)
 		stop()
 		if publishErr != nil {
+			slog.Warn("outbox.publish_failed", "job_id", e.JobID, "event_id", e.ID, "attempt", e.Attempt,
+				"stream", e.Topic, "error", logError(publishErr))
 			outboxPublishFailuresTotal.Inc()
 			failures = append(failures, fmt.Errorf("publish event %s: %w", e.ID, publishErr))
 		} else {
 			outboxPublishedTotal.Inc()
 		}
 		finishCtx, stop := context.WithTimeout(ctx, 2*time.Second)
-		finishErr := d.finishPublication(finishCtx, e, publishErr)
+		finishErr := d.finishPublication(finishCtx, e, messageID, publishErr)
 		stop()
 		if finishErr != nil {
+			slog.Error("outbox.record_failed", "job_id", e.JobID, "event_id", e.ID,
+				"publication_may_replay", true, "error", logError(finishErr))
 			failures = append(failures, fmt.Errorf("record event %s: %w", e.ID, finishErr))
 		}
 	}
@@ -132,7 +162,7 @@ func (d *outboxDispatcher) observeBacklog(ctx context.Context) {
         COALESCE(EXTRACT(EPOCH FROM (now()-min(created_at))), 0)::double precision
         FROM job_outbox WHERE published_at IS NULL`).Scan(&count, &age)
 	if err != nil {
-		log.Printf("outbox backlog query failed: %v", err)
+		slog.Error("outbox.backlog_query_failed", "error", logError(err))
 		return
 	}
 	outboxPending.Set(float64(count))
@@ -148,7 +178,7 @@ func (d *outboxDispatcher) run(ctx context.Context) {
 			return
 		}
 		if err != nil {
-			log.Printf("outbox dispatch degraded; events remain recoverable: %v", err)
+			slog.Warn("outbox.dispatch_degraded", "claimed_events", count, "retryable", true)
 		}
 		statsCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 		d.observeBacklog(statsCtx)

@@ -38,4 +38,12 @@ func initMetrics() {
 	prometheus.MustRegister(jobsSubmittedTotal)
 	prometheus.MustRegister(httpRequestDuration)
 	prometheus.MustRegister(outboxPublishedTotal, outboxPublishFailuresTotal, outboxPending, outboxOldestAge)
+	prometheus.MustRegister(recoveryInspections, recoveryRepairs)
 }
+
+var recoveryInspections = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "delivery_inspections_total", Help: "Delivery observations by bounded outcome; stale also counts a rejected repair.",
+}, []string{"outcome"})
+var recoveryRepairs = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "delivery_repairs_total", Help: "Committed outbox redeliveries by bounded reason; these do not consume execution retries.",
+}, []string{"reason"})

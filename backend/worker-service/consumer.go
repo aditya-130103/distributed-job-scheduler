@@ -3,8 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,9 +14,23 @@ import (
 )
 
 type jobRunner struct {
-	db      *pgxpool.Pool
-	redis   *redis.Client
-	execute func(context.Context, Job) error
+	db       *pgxpool.Pool
+	redis    *redis.Client
+	execute  func(context.Context, Job) error
+	consumer string
+}
+
+func ensureConsumerGroup(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	err := redisClient.XGroupCreateMkStream(ctx, "jobs", "workers", "0").Err()
+	if err != nil && strings.HasPrefix(err.Error(), "BUSYGROUP") {
+		return nil
+	}
+	if err == nil {
+		slog.Warn("stream.group_created", "stream", "jobs", "group", "workers", "start_id", "0")
+	}
+	return err
 }
 
 func getString(values map[string]interface{}, key string) string {
@@ -43,41 +58,68 @@ func parseDelivery(values map[string]interface{}) (string, int, error) {
 }
 
 func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMessage) error {
+	logger := slog.With("message_id", message.ID, "event_id", getString(message.Values, "event_id"), "consumer", runner.consumer)
 	id, attempt, err := parseDelivery(message.Values)
 	if err != nil {
+		logger.Warn("delivery.invalid", "error", logError(err), "acknowledged", false)
 		return err
 	}
+	logger = logger.With("job_id", id, "attempt", attempt)
 	claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	job, err := runner.claimJob(claimCtx, id, attempt)
 	cancel()
 	if err != nil {
+		logger.Error("job.claim_failed", "error", logError(err), "acknowledged", false)
 		return err
 	}
 	if job != nil {
 		started := time.Now()
+		logger = logger.With("job_type", job.Type, "execution_token", job.ExecutionToken)
+		logger.Info("job.started", "timeout_seconds", job.TimeoutSeconds, "max_retries", job.MaxRetries,
+			"job_age_ms", time.Since(job.CreatedAt).Milliseconds())
 		execErr := runner.execute(ctx, *job)
+		duration := time.Since(started)
+		if execErr != nil {
+			logger.Warn("job.execution_failed", "duration_ms", duration.Milliseconds(), "error", logError(execErr))
+		}
 		finishCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		err = runner.finishJob(finishCtx, *job, execErr)
 		stop()
 		if err != nil {
+			logger.Error("job.outcome_commit_failed", "error", logError(err), "acknowledged", false,
+				"execution_succeeded", execErr == nil, "recovery", "manual_investigation_required")
 			return err
 		} // Do not acknowledge an uncommitted outcome.
 		jobDurationSeconds.WithLabelValues(job.Type).Observe(time.Since(started).Seconds())
 		if execErr != nil {
 			jobsFailedTotal.WithLabelValues(job.Type).Inc()
+			if job.RetryCount < job.MaxRetries {
+				logger.Info("job.retry_scheduled", "next_attempt", job.RetryCount+1, "status", "pending", "outbox_committed", true)
+			} else {
+				logger.Warn("job.failed", "status", "failed", "duration_ms", duration.Milliseconds(), "dlq_outbox_committed", true)
+			}
 		} else {
 			jobsProcessedTotal.WithLabelValues(job.Type).Inc()
+			logger.Info("job.completed", "status", "completed", "duration_ms", duration.Milliseconds())
 		}
+	} else {
+		logger.Info("delivery.skipped", "reason", "attempt_not_eligible")
 	}
 	ackCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
-	return runner.redis.XAck(ackCtx, "jobs", "workers", message.ID).Err()
+	acked, err := runner.redis.XAck(ackCtx, "jobs", "workers", message.ID).Result()
+	if err != nil {
+		logger.Error("delivery.ack_failed", "error", logError(err), "outcome_handled", true)
+	} else {
+		logger.Info("delivery.acknowledged", "newly_acknowledged", acked == 1)
+	}
+	return err
 }
 
 // Each slot reads only when its previous execution has finished. A read uses a
 // finite block so shutdown can stop admission while active slots drain.
 func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurrency int) {
-	runner := &jobRunner{db: db, redis: redisClient, execute: executeJob}
+	runner := &jobRunner{db: db, redis: redisClient, execute: executeJob, consumer: consumerName}
 	var slots sync.WaitGroup
 	for i := 0; i < concurrency; i++ {
 		slots.Add(1)
@@ -97,7 +139,12 @@ func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurr
 					continue
 				}
 				if err != nil {
-					log.Printf("failed to read stream: %v", err)
+					slog.Error("stream.read_failed", "consumer", consumerName, "stream", "jobs", "error", logError(err))
+					if strings.HasPrefix(err.Error(), "NOGROUP") {
+						if restoreErr := ensureConsumerGroup(fetchCtx); restoreErr != nil {
+							slog.Warn("stream.group_restore_failed", "stream", "jobs", "error", logError(restoreErr))
+						}
+					}
 					select {
 					case <-fetchCtx.Done():
 						return
@@ -108,7 +155,7 @@ func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurr
 				for _, stream := range streams {
 					for _, message := range stream.Messages {
 						if err := runner.processMessage(workCtx, message); err != nil {
-							log.Printf("delivery %s remains pending: %v", message.ID, err)
+							slog.Debug("delivery.pending", "message_id", message.ID, "consumer", consumerName)
 						}
 					}
 				}

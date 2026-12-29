@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -12,8 +12,10 @@ import (
 )
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		log.Println("no .env file, reading from environment")
+	loadErr := godotenv.Load()
+	initLogging()
+	if loadErr != nil {
+		slog.Debug("config.environment_only")
 	}
 
 	consumerName, err := os.Hostname()
@@ -26,18 +28,23 @@ func main() {
 
 	initMetrics()
 
-	err = redisClient.XGroupCreateMkStream(context.Background(), "jobs:dlq", "notifiers", "0").Err()
-	if err != nil && err.Error() != "BUSYGROUP Consumer Group name already exists" {
+	err = ensureConsumerGroup(context.Background())
+	if err != nil {
 		log.Fatalf("failed to create consumer group: %v", err)
 	}
 
-	fmt.Println("Notifier Service started — listening on jobs:dlq stream")
+	slog.Info("service.started", "consumer", consumerName, "stream", "jobs:dlq")
 
-	go consumeDLQ(consumerName)
+	consumeCtx, stopConsume := context.WithCancel(context.Background())
+	defer stopConsume()
+	done := make(chan struct{})
+	go func() { defer close(done); consumeDLQ(consumeCtx, consumerName) }()
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("shutting down notifier-service — waiting for in-flight webhooks to finish...")
+	stopConsume()
+	<-done
+	slog.Warn("service.stopping", "inflight_callbacks_drained", false, "recovery", "not_implemented")
 	log.Println("notifier-service stopped")
 }

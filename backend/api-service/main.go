@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,10 +15,16 @@ import (
 )
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		log.Println("no .env file, reading from environment")
+	loadErr := godotenv.Load()
+	initLogging()
+	if loadErr != nil {
+		slog.Debug("config.environment_only")
 	}
 
+	recovery, err := loadRecoveryConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
 	initDB()
 	defer db.Close()
 
@@ -30,17 +36,20 @@ func main() {
 	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
 	defer stopDispatch()
 	dispatchDone := make(chan struct{})
+	recoveryDone := make(chan struct{})
+	dispatcher := &outboxDispatcher{db: db, redis: redisClient, recovery: recovery}
 	go func() {
 		defer close(dispatchDone)
-		(&outboxDispatcher{db: db, redis: redisClient}).run(dispatchCtx)
+		dispatcher.run(dispatchCtx)
 	}()
+	go func() { defer close(recoveryDone); dispatcher.runRecovery(dispatchCtx) }()
 
-	fmt.Println("Starting API Service")
 	address := os.Getenv("HTTP_ADDR")
 	if address == "" {
 		address = ":3001"
 	}
-	log.Printf("API Service listening on %s", address)
+	slog.Info("service.starting", "http_addr", address, "dispatch_batch", 16, "dispatch_lease_seconds", 60)
+	slog.Info("delivery.recovery_started", "grace_seconds", recovery.Grace.Seconds(), "interval_seconds", recovery.Interval.Seconds(), "batch", recovery.Batch)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", homeHandler)
@@ -76,5 +85,6 @@ func main() {
 	}
 	stopDispatch()
 	<-dispatchDone
+	<-recoveryDone
 	log.Println("api-service stopped")
 }

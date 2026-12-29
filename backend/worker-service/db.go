@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -32,5 +33,5 @@ func initDB() {
 		log.Fatal("Error connecting to database")
 	}
 
-	fmt.Println("Connected to database")
+	slog.Info("database.connected")
 }

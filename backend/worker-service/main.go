@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -14,8 +14,10 @@ import (
 )
 
 func main() {
-	if err := godotenv.Load(); err != nil {
-		log.Println("no .env file, reading from environment")
+	loadErr := godotenv.Load()
+	initLogging()
+	if loadErr != nil {
+		slog.Debug("config.environment_only")
 	}
 	consumerName, err := os.Hostname()
 	if err != nil {
@@ -34,9 +36,9 @@ func main() {
 	defer redisClient.Close()
 	initMetrics()
 	setupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-	err = redisClient.XGroupCreateMkStream(setupCtx, "jobs", "workers", "0").Err()
+	err = ensureConsumerGroup(setupCtx)
 	stop()
-	if err != nil && !strings.HasPrefix(err.Error(), "BUSYGROUP") {
+	if err != nil {
 		log.Fatalf("create consumer group: %v", err)
 	}
 
@@ -52,7 +54,7 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(quit)
-	log.Printf("worker started with %d execution slots", concurrency)
+	slog.Info("service.started", "consumer", consumerName, "concurrency", concurrency, "drain_seconds", 20)
 	<-quit
 	stopFetch()
 	log.Println("stopped fetching; draining active jobs for up to 20 seconds")

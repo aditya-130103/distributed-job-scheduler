@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -28,7 +29,8 @@ func (runner *jobRunner) claimJob(ctx context.Context, id string, attempt int) (
 		return nil, err
 	}
 	var currentAttempt int
-	if err := runner.db.QueryRow(ctx, "SELECT retry_count FROM jobs WHERE id=$1", id).Scan(&currentAttempt); err != nil {
+	var status string
+	if err := runner.db.QueryRow(ctx, "SELECT retry_count,status FROM jobs WHERE id=$1", id).Scan(&currentAttempt, &status); err != nil {
 		return nil, err
 	}
 	if attempt > currentAttempt {
@@ -36,6 +38,8 @@ func (runner *jobRunner) claimJob(ctx context.Context, id string, attempt int) (
 	}
 	// Already owned, terminal, cancelled, or an older attempt. A duplicate
 	// delivery has no authority to run it again.
+	slog.Info("job.claim_skipped", "job_id", id, "attempt", attempt, "current_attempt", currentAttempt,
+		"current_status", status, "reason", "state_or_attempt_mismatch")
 	return nil, nil
 }
 
