@@ -1,17 +1,17 @@
 package main
 
 import (
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/joho/godotenv"
+	"context"
+	"database/sql"
+	"fmt"
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 	"log"
 	"os"
-	"fmt"
-	"context"
-	"database/sql"
 )
 
 func main() {
@@ -28,7 +28,7 @@ func main() {
 	if dbHost == "" || dbPort == "" || dbUser == "" || dbPassword == "" || dbName == "" {
 		log.Fatal("DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME are not set")
 	}
-	
+
 	dbURL := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", dbUser, dbPassword, dbHost, dbPort, dbName)
 
 	postgressPool, err := pgxpool.New(context.Background(), dbURL)
@@ -52,7 +52,7 @@ func main() {
 	if err != nil {
 		log.Fatal("Error creating postgres driver")
 	}
-	
+
 	migration, err := migrate.NewWithDatabaseInstance(
 		"file://migrations",
 		"postgres",
@@ -62,10 +62,17 @@ func main() {
 		log.Fatal("Error creating migrate instance")
 	}
 
-	err = migration.Up()
-	if err != nil {
-		log.Fatal("Error applying migrations")
+	if err = applyMigrations(migration); err != nil {
+		log.Fatalf("Error applying migrations: %v", err)
 	}
 
 	fmt.Println("Migration applied successfully")
+}
+
+func applyMigrations(migration *migrate.Migrate) error {
+	err := migration.Up()
+	if err == migrate.ErrNoChange {
+		return nil
+	}
+	return err
 }

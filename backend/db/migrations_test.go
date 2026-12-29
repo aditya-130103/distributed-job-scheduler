@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/golang-migrate/migrate/v4"
+	"github.com/golang-migrate/migrate/v4/database/postgres"
+)
+
+func TestOutboxMigration(t *testing.T) {
+	rawURL := os.Getenv("TEST_DATABASE_URL")
+	if rawURL == "" {
+		t.Skip("TEST_DATABASE_URL is required for PostgreSQL integration tests")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	admin, err := sql.Open("postgres", rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	schema := "migration_test_" + hex.EncodeToString(suffix[:])
+	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		cleanupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if _, err := admin.ExecContext(cleanupCtx, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Error(err)
+		}
+	}()
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := parsed.Query()
+	query.Set("search_path", schema)
+	parsed.RawQuery = query.Encode()
+	conn, err := sql.Open("postgres", parsed.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	driver, err := postgres.WithInstance(conn, &postgres.Config{SchemaName: schema})
+	if err != nil {
+		t.Fatal(err)
+	}
+	migration, err := migrate.NewWithDatabaseInstance("file://migrations", "postgres", driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer migration.Close()
+	for i := 0; i < 2; i++ {
+		if err := applyMigrations(migration); err != nil {
+			t.Fatalf("migration run %d: %v", i+1, err)
+		}
+	}
+	var jobID string
+	if err := conn.QueryRowContext(ctx, "INSERT INTO jobs (type) VALUES ('noop') RETURNING id").Scan(&jobID); err != nil {
+		t.Fatal(err)
+	}
+	insert := "INSERT INTO job_outbox (job_id, attempt, topic) VALUES ($1, 0, 'jobs')"
+	if _, err := conn.ExecContext(ctx, insert, jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, insert, jobID); err == nil {
+		t.Fatal("duplicate attempt publication must violate uniqueness")
+	}
+	if _, err := conn.ExecContext(ctx, "INSERT INTO job_outbox (job_id, attempt, topic) VALUES ($1, 1, 'jobs')", jobID); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		"INSERT INTO job_outbox (job_id, attempt, topic) VALUES ($1, -1, 'jobs')",
+		"INSERT INTO job_outbox (job_id, attempt, topic) VALUES ($1, 2, 'unknown')",
+		"UPDATE job_outbox SET claim_token=gen_random_uuid() WHERE job_id=$1",
+	} {
+		if _, err := conn.ExecContext(ctx, statement, jobID); err == nil {
+			t.Errorf("constraint should reject %s", statement)
+		}
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rolledBackID string
+	if err := tx.QueryRowContext(ctx, "INSERT INTO jobs (type) VALUES ('noop') RETURNING id").Scan(&rolledBackID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, insert, rolledBackID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range []string{"jobs", "job_outbox"} {
+		column := "id"
+		if table == "job_outbox" {
+			column = "job_id"
+		}
+		var count int
+		if err := conn.QueryRowContext(ctx, fmt.Sprintf("SELECT count(*) FROM %s WHERE %s=$1", table, column), rolledBackID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		if count != 0 {
+			t.Errorf("rollback left %d rows in %s", count, table)
+		}
+	}
+	if err := migration.Steps(-1); err != nil {
+		t.Fatalf("outbox rollback: %v", err)
+	}
+	if err := applyMigrations(migration); err != nil {
+		t.Fatalf("reapply outbox: %v", err)
+	}
+}
