@@ -27,7 +27,10 @@ Lifecycle logging and support visibility follow-ups: [Support logging](docs/SUPP
 - [ ] Add delayed job retries, explicit zero-retry submission semantics, and attempt history
 - [ ] Test KEDA scale-up/down under load with bounded execution slots and recovery
 - [ ] Define workload and latency/recovery objectives; benchmark sustained load, bursts, and replica scaling before claiming heavy-load capacity
-- [ ] PersistentVolumeClaim or managed Postgres plus backup/restore — current Kubernetes pod replacement loses local data
+- [x] Configure [persistent storage](docs/PERSISTENCE.md): Compose named volumes, PostgreSQL/Redis StatefulSets and retained PVCs, Redis AOF, store startup/readiness checks, and backup/cutover/restore instructions
+- [x] Validate disposable Compose store replacement, SIGKILL/recreation, down/up, and PostgreSQL dump/restore; validate Kubernetes resource schemas
+- [ ] Validate Kubernetes pod replacement reuses PVCs; test node-loss behavior and measure restore objectives
+- [ ] Automate off-host PostgreSQL backups and recurring restore drills; select production storage/HA strategy
 - [ ] Liveness and Readiness probes on all deployments
 - [ ] Namespace isolation — move all resources to a dedicated `job-scheduler` namespace
 - [ ] NetworkPolicy — restrict pod-to-pod traffic

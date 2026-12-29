@@ -172,7 +172,7 @@ docker exec multi-node-cluster-worker crictl images | grep api-service
 
 ## Step 6 — Deploy the application
 
-Apply manifests in dependency order — dependencies must be running before the services that need them:
+For a fresh install, apply manifests in dependency order. Check `kubectl get storageclass` for a working default provisioner. The PostgreSQL and Redis StatefulSets request retained PVCs (5 GiB and 1 GiB). Existing Deployment-based installations must follow the [backup and storage cutover](PERSISTENCE.md#upgrade-an-existing-installation-first) first: changing resource kind does not move data or remove the old controllers. kind local volumes do not survive deleting the cluster.
 
 ```bash
 # 1. Config and secrets
@@ -180,13 +180,15 @@ kubectl apply -f k8s/config/configmap.yaml
 kubectl apply -f k8s/config/secrets.yaml
 
 # 2. Stateful services (Postgres, Redis)
-kubectl apply -f k8s/deployments/postgres.yaml
 kubectl apply -f k8s/services/postgres.yaml
-kubectl apply -f k8s/deployments/redis.yaml
 kubectl apply -f k8s/services/redis.yaml
+kubectl apply -f k8s/deployments/postgres.yaml
+kubectl apply -f k8s/deployments/redis.yaml
 
-# 3. Wait for Postgres to be healthy before running migrations
-kubectl wait --for=condition=ready pod -l app=postgres --timeout=60s
+# 3. Wait for store readiness and volume provisioning
+kubectl rollout status statefulset/postgres --timeout=300s
+kubectl rollout status statefulset/redis --timeout=300s
+kubectl get pvc data-postgres-0 data-redis-0
 
 # 4. Run DB migrations (one-shot Job — creates the jobs table)
 kubectl apply -f k8s/jobs/db-migration.yaml
@@ -216,8 +218,8 @@ kubectl get pods
 # worker-service-*    1/1   Running
 # notifier-service-*  1/1   Running
 # frontend-*          1/1   Running
-# postgres-*          1/1   Running
-# redis-*             1/1   Running
+# postgres-0          1/1   Running
+# redis-0             1/1   Running
 ```
 
 ---

@@ -243,7 +243,7 @@ KEDA now targets unread consumer-group lag with Redis 7's lagCount metric. Pendi
 | Worker has already claimed the job | Surviving worker renews its database lease; expired ownership produces retry/failure through the outbox | External effects require receiver idempotency; legacy unleased rows are excluded |
 | Consumer group disappears | Running consumers restore it at 0; retained history can replay | Replay cost; notifier callbacks do not yet have durable deduplication |
 
-Current Kubernetes Redis has no persistent volume or explicit AOF configuration. Persistence reduces loss risk, but does not replace reconciliation or backups. PostgreSQL also needs persistent storage; an outbox cannot protect data lost from the authoritative database. See the [recovery design](REDIS-RECOVERY-DESIGN.md) for classification, fencing, and test coverage.
+Compose now uses named volumes; Kubernetes uses single-replica PostgreSQL/Redis StatefulSets with retained PVCs. Redis enables AOF with an every-second fsync policy. Persistence reduces loss risk but does not replace reconciliation, off-host backups, or restore testing. An outbox cannot protect data lost from the authoritative database. These development stores are not HA, and kind local storage remains tied to node/cluster lifetime. See the [storage and cutover guide](PERSISTENCE.md) and [recovery design](REDIS-RECOVERY-DESIGN.md).
 
 ## How to validate heavy-load claims
 

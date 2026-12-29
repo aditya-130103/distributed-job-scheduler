@@ -67,6 +67,8 @@ make clean     # stop all services and wipe volumes (resets DB + Redis)
 make down      # stop all services
 ```
 
+PostgreSQL and Redis use named volumes: normal restarts and `make down` retain data; `make clean` deletes it. Existing installs must follow the [storage cutover and backup guide](docs/PERSISTENCE.md) before recreating stores with the new volume configuration.
+
 ### Submit your first job
 
 ```bash
@@ -88,6 +90,7 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
 | [Architecture and decisions](docs/ARCHITECTURE.md) | Why PostgreSQL plus Redis, atomic two-table submission, dispatcher/worker responsibilities, batch tradeoffs, and implemented limits |
 | [Redis recovery design](docs/REDIS-RECOVERY-DESIGN.md) | Implemented delivery inspection/repair, backlog handling, metadata, races, alternatives, and test evidence |
 | [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
+| [Persistent storage and recovery](docs/PERSISTENCE.md) | Volume choices, Redis AOF, existing-install cutover, backup/restore, and durability limits |
 | [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
 | [Requirements](docs/REQUIREMENTS.md) and [TODO](TODO.md) | What is delivered and what is still planned |
 
@@ -282,7 +285,7 @@ docker exec multi-node-cluster-worker \
 
 ## Deploying to Kubernetes
 
-Apply everything in order:
+For a fresh install, apply everything in order. Check `kubectl get storageclass` for a working default storage provisioner first. Existing Deployment-based stores require the [backup and cutover procedure](docs/PERSISTENCE.md#upgrade-an-existing-installation-first); applying StatefulSets does not migrate their data or remove the old Deployments.
 
 ```bash
 # 1. ConfigMap and Secrets
@@ -290,13 +293,15 @@ kubectl apply -f k8s/config/configmap.yaml
 kubectl apply -f k8s/config/secrets.yaml
 
 # 2. Stateful dependencies
-kubectl apply -f k8s/deployments/postgres.yaml
 kubectl apply -f k8s/services/postgres.yaml
-kubectl apply -f k8s/deployments/redis.yaml
 kubectl apply -f k8s/services/redis.yaml
+kubectl apply -f k8s/deployments/postgres.yaml
+kubectl apply -f k8s/deployments/redis.yaml
 
-# 3. Wait for postgres to be ready
-kubectl wait --for=condition=ready pod -l app=postgres --timeout=60s
+# 3. Wait for both stores and their persistent volumes
+kubectl rollout status statefulset/postgres --timeout=300s
+kubectl rollout status statefulset/redis --timeout=300s
+kubectl get pvc data-postgres-0 data-redis-0
 
 # 4. Run DB migrations
 kubectl apply -f k8s/jobs/db-migration.yaml
@@ -327,8 +332,8 @@ kubectl get pods
 # worker-service-xxx                  1/1     Running
 # notifier-service-xxx                1/1     Running
 # frontend-xxx                        1/1     Running
-# postgres-xxx                        1/1     Running
-# redis-xxx                           1/1     Running
+# postgres-0                          1/1     Running
+# redis-0                             1/1     Running
 ```
 
 ---
@@ -649,7 +654,7 @@ distributed-job-scheduler/
 │   │   ├── configmap.yaml          # DB_HOST, REDIS_HOST, etc.
 │   │   ├── secrets.yaml            # DB credentials
 │   │   └── grafana-dashboard-configmap.yaml
-│   ├── deployments/                # Deployment + Service manifests
+│   ├── deployments/                # Application Deployments and data-store StatefulSets
 │   ├── services/                   # Standalone Service manifests
 │   ├── jobs/
 │   │   └── db-migration.yaml       # One-shot migration Job

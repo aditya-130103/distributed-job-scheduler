@@ -1,9 +1,13 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: redis
 spec:
+  serviceName: redis-headless
   replicas: 1
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
   selector:
     matchLabels:
       app: redis
@@ -15,8 +19,23 @@ spec:
       containers:
         - name: redis
           image: redis:7-alpine
+          args: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", ""]
           ports:
             - containerPort: 6379
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "test \"$(redis-cli ping)\" = PONG"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "test \"$(redis-cli ping)\" = PONG"]
+            periodSeconds: 5
+            timeoutSeconds: 3
           resources:
             requests:
               cpu: 50m
@@ -24,3 +43,11 @@ spec:
             limits:
               cpu: 200m
               memory: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: 1Gi

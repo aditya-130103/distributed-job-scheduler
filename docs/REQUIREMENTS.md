@@ -20,6 +20,8 @@ Build a durable background-job service for Go applications: accept work asynchro
 - [x] Fence stale inspectors and restore worker/notifier consumer groups at runtime; test stream/group loss and healthy backlog.
 - [x] Claim per-execution leases, renew ownership, reject expired outcomes, and recover interrupted attempts through the outbox during Redis outages.
 - [x] Bound execution recovery by retry budget; test crash/pause/resume and send stable HTTP idempotency keys for receiver deduplication.
+- [x] Configure named Compose volumes and retained Kubernetes PVCs for both stores, Redis AOF, store startup/readiness checks, and a [backup/cutover/restore runbook](PERSISTENCE.md).
+- [x] Validate store recreation and crash/recreation with disposable Compose volumes; restore matching job/outbox records from a PostgreSQL dump. Kubernetes schemas pass; live PVC replacement is still untested.
 
 ## Current service contracts
 
@@ -30,7 +32,7 @@ Build a durable background-job service for Go applications: accept work asynchro
 | Retry/DLQ | Immediate job retries published through outbox; exhausted failures create jobs:dlq events |
 | Notifier | Failure-only callbacks with a limited in-memory retry loop; durable notification recovery remains incomplete |
 | Dashboard | Submission, job views, cancellation, periodic HTTP polling |
-| Deployment | Compose, Kubernetes manifests, KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
+| Deployment | Compose named volumes; single-replica PostgreSQL/Redis StatefulSets with PVCs and Redis AOF; KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
 
 Workers receive Redis identifiers and claim/renew specific PostgreSQL executions. The API dispatcher polls unpublished events, delivery inspection checks published pending attempts, and execution recovery retries or fails expired running leases. Lost callbacks and legacy running rows without leases remain outside automatic recovery.
 
@@ -43,7 +45,8 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 - General PEL/history cleanup beyond best-effort abandoned pre-claim cleanup; measure heartbeat/recovery cost and validate Kubernetes worker disruption.
 - Durable delayed job retries with jitter, explicit retryability policy, attempt history, and controlled manual replay. Publication backoff already exists; job retry backoff is a separate feature.
 - Bounded notifier concurrency and persisted completion/failure deliveries with signatures, stable event IDs, and receiver deduplication guidance.
-- Persistent data stores, tested restore, safe stream/outbox retention, readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
+- Validate Kubernetes PVC reuse after pod replacement; define backup/restore objectives and automate off-host backups and recurring restore drills. Configured volumes do not provide database HA or protection from losing kind nodes.
+- Safe stream/outbox retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
 - Authentication, tenant authorization, submission idempotency, per-type payload validation, and controlled outbound destinations. Public/shared deployments must not expose unrestricted shell execution.
 - Server-side pagination, bounded telemetry labels, and recovery runbooks.
 

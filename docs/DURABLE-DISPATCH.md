@@ -84,7 +84,7 @@ docker compose run --rm db
 docker compose up -d api-service worker-service notifier-service
 ```
 
-These commands are not a backup or an automatic reconciliation procedure. Existing deployments still need durable data volumes and restore testing. Do not downgrade the database while updated producers/workers are active; dropping the outbox removes publication history and pending obligations.
+These commands are not a backup or an automatic reconciliation procedure. Compose named volumes and Kubernetes retained PVCs are now configured; existing installations must follow the [storage cutover and restore guide](PERSISTENCE.md) before recreating their stores. New mounts do not migrate old data. Do not downgrade the database while updated producers/workers are active; dropping the outbox removes publication history and pending obligations.
 
 ## Runtime settings
 
