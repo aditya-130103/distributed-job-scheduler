@@ -119,6 +119,22 @@ func TestOutboxMigration(t *testing.T) {
 		}
 	}
 	if err := migration.Steps(-1); err != nil {
+		t.Fatalf("delivery inspection rollback: %v", err)
+	}
+	var receiptColumns int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns
+		WHERE table_schema=$1 AND table_name='job_outbox' AND column_name IN ('redis_message_id','next_check_at','inspection_token')`, schema).Scan(&receiptColumns); err != nil || receiptColumns != 0 {
+		t.Fatalf("inspection columns survived rollback: %d %v", receiptColumns, err)
+	}
+	if err := applyMigrations(migration); err != nil {
+		t.Fatalf("reapply delivery inspection: %v", err)
+	}
+	var legacy, due bool
+	if err := conn.QueryRowContext(ctx, `SELECT redis_message_id IS NULL, next_check_at<=now()
+		FROM job_outbox WHERE job_id=$1 AND attempt=0`, jobID).Scan(&legacy, &due); err != nil || !legacy || !due {
+		t.Fatalf("legacy publication migration: %v %v %v", legacy, due, err)
+	}
+	if err := migration.Steps(-2); err != nil {
 		t.Fatalf("outbox rollback: %v", err)
 	}
 	if err := applyMigrations(migration); err != nil {
