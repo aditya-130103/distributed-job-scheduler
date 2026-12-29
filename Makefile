@@ -1,4 +1,4 @@
-.PHONY: up down restart logs frontend clean help test integration
+.PHONY: up down restart logs frontend clean help test integration platform-init platform-up platform-down platform-logs
 .DEFAULT_GOAL := up
 
 ## Run backend unit tests and vet; integration cases skip if fixture env is absent
@@ -41,6 +41,8 @@ clean:
 help:
 	@echo ""
 	@echo "Available commands:"
+	@echo "  make platform-init / platform-up — initialize and run the persistent local platform"
+	@echo "  make platform-down / platform-logs — stop or observe the platform"
 	@echo "  make up        — start full backend stack"
 	@echo "  make down      — stop all services"
 	@echo "  make restart   — stop and restart all services"
@@ -50,3 +52,13 @@ help:
 	@echo "  make test      — backend tests and vet"
 	@echo "  make integration — require TEST_DATABASE_URL and TEST_REDIS_ADDR"
 	@echo ""
+
+## Initialize/start the persistent internal platform and identity provider
+platform-init:
+	./dev/platform.sh init
+platform-up:
+	./dev/platform.sh up
+platform-down:
+	./dev/platform.sh down
+platform-logs:
+	./dev/platform.sh logs

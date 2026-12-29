@@ -1,6 +1,6 @@
 # Distributed Job Scheduler
 
-> Job endpoints now require an application API key or an OIDC user session. Start with [team access setup and migration](docs/TEAM-ACCESS.md); existing jobs must be mapped before enabling the new API. Optional local Keycloak supports browser login. Job lists now return {jobs, next_cursor}; API metrics moved to private port 9090.
+> Start with the [local platform guide](docs/LOCAL-PLATFORM.md): persistent services, real OIDC login, administrator-created teams, and owner-managed applications and keys. Existing installations must follow the [migration guide](docs/TEAM-ACCESS.md). Job endpoints require a session or application key.
 
 
 A distributed job scheduling system built with Go microservices, deployed on Kubernetes (kind). Supports three job types with retry logic, a dead-letter queue, autoscaling via KEDA, and a full observability stack with Prometheus and Grafana.
@@ -31,56 +31,44 @@ A distributed job scheduling system built with Go microservices, deployed on Kub
 
 ---
 
-## Quick Start (Local Dev)
+## Quick Start (Local Platform)
 
-### Prerequisites
+Install Docker with Compose v2 (or a compatible container engine). Go 1.25 and Node.js 20+ are needed only for development outside the built containers.
 
-| Tool | Install |
-|------|---------|
-| Docker Desktop | [docker.com](https://www.docker.com/products/docker-desktop) |
-| Node.js ≥ 20 | `brew install node` |
-| Go ≥ 1.25 | `brew install go` (only needed for local dev outside Docker) |
-
-### Run the full stack
-
-```bash
+```sh
 git clone https://github.com/aditya-130103/distributed-job-scheduler.git
 cd distributed-job-scheduler
-
-make up        # auto-creates .env from .env.example, then starts all services
+make platform-init
+make platform-up
 ```
 
-Once running, open http://localhost:3000 — the dashboard is served as part of the stack.
+Open http://localhost:3100. Follow the [first-installation steps](docs/LOCAL-PLATFORM.md#first-installation-establish-the-administrator) to create your identity in Keycloak, sign in, and explicitly bootstrap the first scheduler administrator. No employee accounts, teams, or application keys are seeded.
 
-> `make frontend` is only needed if you are actively developing the frontend (hot reload). For just running the project, `make up` is all you need.
+| Service | Address |
+|---|---|
+| Dashboard | http://localhost:3100 |
+| Application API | http://localhost:3101 |
+| Identity administration | http://localhost:18083 |
 
-| Service | URL |
-|---------|-----|
-| Dashboard | http://localhost:3000 |
-| API | http://localhost:3001 |
-| Prometheus | http://localhost:9090 (Kubernetes only) |
-| Grafana | http://localhost:3002 (Kubernetes only) |
+The administrator creates teams in **Platform**. Owners register applications, add existing employees, issue expiring keys, and review access history in **Team Settings**. Employees sign in once before an owner can find their verified email.
 
-### Other useful commands
-
-```bash
-make logs      # follow logs for all services
-make restart   # stop and restart everything
-make clean     # stop all services and wipe volumes (resets DB + Redis)
-make down      # stop all services
+```sh
+make platform-logs   # follow service logs
+make platform-down   # stop while preserving data
+make platform-up     # rebuild/start with the same named volumes
 ```
 
-PostgreSQL and Redis use named volumes: normal restarts and `make down` retain data; `make clean` deletes it. Existing installs must follow the [storage cutover and backup guide](docs/PERSISTENCE.md) before recreating stores with the new volume configuration.
+PostgreSQL, Redis AOF and Keycloak's PostgreSQL data persist across restarts. Infrastructure secrets live in ignored .local/platform.env. This local profile uses loopback HTTP; hosting requires TLS and further execution/network hardening.
 
-### Submit your first job
+Generate a key in Team Settings, store it securely as SCHEDULER_API_KEY, then submit:
 
-```bash
-curl -H "Authorization: Bearer $SCHEDULER_API_KEY" -X POST http://localhost:3001/jobs \
-  -H "Content-Type: application/json" \
-  -d '{"type": "noop", "max_retries": 3}'
+```sh
+curl -H "Authorization: Bearer $SCHEDULER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"type":"noop"}' http://localhost:3101/jobs
 ```
 
-Or use the dashboard at http://localhost:3000 → **New Job**.
+The original make up / make frontend developer setup remains available for separately configured identity providers. See [team access](docs/TEAM-ACCESS.md) and [storage cutover](docs/PERSISTENCE.md) before upgrading existing data.
 
 ---
 
@@ -95,6 +83,7 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
 | [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
 | [Durable notifications](docs/WEBHOOK-DELIVERY.md) | Completion/failure callbacks, persisted retries, notifier crash recovery, inspection and replay |
 | [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Implemented ownership, OIDC login, application keys, scoped dashboard, and staged rollout; [operations guide](docs/TEAM-ACCESS.md) |
+| [Platform onboarding](docs/PLATFORM-ONBOARDING.md) | Why administrators create teams, owner permissions, identity lookup, atomic audit and key rotation; [local walkthrough](docs/LOCAL-PLATFORM.md) |
 | [Persistent storage and recovery](docs/PERSISTENCE.md) | Volume choices, Redis AOF, existing-install cutover, backup/restore, and durability limits |
 | [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
 | [Requirements](docs/REQUIREMENTS.md) and [TODO](TODO.md) | What is delivered and what is still planned |

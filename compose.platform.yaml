@@ -1,0 +1,135 @@
+# Reproducible internal platform. No employee accounts, teams or keys are seeded.
+name: scheduler-platform
+x-db: &db
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: scheduler
+  DB_USER: scheduler
+  DB_PASSWORD: ${PLATFORM_DB_PASSWORD:?Run dev/platform.sh init}
+x-runtime: &runtime
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: scheduler
+      POSTGRES_PASSWORD: ${PLATFORM_DB_PASSWORD}
+      POSTGRES_DB: scheduler
+    volumes: [scheduler-data:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U scheduler -d scheduler"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, "yes", --appendfsync, everysec, --save, ""]
+    volumes: [redis-data:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  identity-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${IDENTITY_DB_PASSWORD}
+      POSTGRES_DB: keycloak
+    volumes: [identity-data:/var/lib/postgresql/data]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U keycloak -d keycloak"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: [start, --import-realm]
+    mem_limit: 1g
+    environment:
+      JAVA_OPTS_KC_HEAP: "-Xms128m -Xmx512m"
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://identity-db:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${IDENTITY_DB_PASSWORD}
+      KC_HOSTNAME: http://localhost:18083
+      KC_HTTP_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${IDENTITY_BOOTSTRAP_PASSWORD}
+      KC_HEALTH_ENABLED: "true"
+    ports: ["127.0.0.1:18083:8080"]
+    volumes: [./deploy/local/scheduler-realm.json:/opt/keycloak/data/import/scheduler-realm.json:ro]
+    depends_on:
+      identity-db: {condition: service_healthy}
+    restart: unless-stopped
+  db:
+    <<: *runtime
+    restart: "no"
+    image: scheduler-migrate:local
+    build: ./backend/db
+    environment:
+      <<: *db
+    depends_on:
+      postgres: {condition: service_healthy}
+  api-service:
+    <<: *runtime
+    image: scheduler-api:local
+    build: ./backend/api-service
+    ports: ["127.0.0.1:3101:3001"]
+    environment:
+      <<: *db
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      AUTH_PUBLIC_URL: http://localhost:3100
+      AUTH_ALLOW_HTTP: "true"
+      OIDC_ISSUER_URL: http://localhost:18083/realms/scheduler
+      OIDC_CLIENT_ID: scheduler-dashboard
+      OIDC_BACKCHANNEL_URL: http://keycloak:8080
+      METRICS_ADDR: ":9090"
+    depends_on:
+      db: {condition: service_completed_successfully}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3001/]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+  worker-service:
+    <<: *runtime
+    image: scheduler-worker:local
+    build: ./backend/worker-service
+    environment:
+      <<: *db
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      WORKER_CONCURRENCY: "4"
+    depends_on:
+      db: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+  notifier-service:
+    <<: *runtime
+    image: scheduler-notifier:local
+    build: ./backend/notifier-service
+    environment:
+      <<: *db
+    depends_on:
+      db: {condition: service_completed_successfully}
+  frontend:
+    <<: *runtime
+    image: scheduler-dashboard:local
+    build: ./frontend/dashboard
+    ports: ["127.0.0.1:3100:3000"]
+    environment:
+      API_URL: http://api-service:3001
+    depends_on:
+      api-service: {condition: service_healthy}
+volumes:
+  scheduler-data:
+  redis-data:
+  identity-data:
