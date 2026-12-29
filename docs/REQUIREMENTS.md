@@ -16,23 +16,27 @@ Build a durable background-job service for Go applications: accept work asynchro
 - [x] Persist retry/DLQ events with state transitions; acknowledge only after durable outcome handling.
 - [x] Bound worker concurrency, enforce HTTP/direct-subprocess deadlines, and drain active jobs for a bounded shutdown interval.
 - [x] Add race-enabled PostgreSQL/Redis integration tests and a required-fixture CI target.
+- [x] Persist delivery receipts; inspect current pending attempts fairly and repair missing/abandoned deliveries without consuming execution retries.
+- [x] Fence stale inspectors and restore worker/notifier consumer groups at runtime; test stream/group loss and healthy backlog.
 
 ## Current service contracts
 
 | Component | Behavior |
 |---|---|
-| API | Submit/list/read/edit/cancel jobs; transactional submission; embedded outbox dispatcher |
+| API | Submit/list/read/edit/cancel jobs; transactional submission; embedded dispatcher and delivery-recovery loop |
 | Worker | Read Redis identifiers, claim current PostgreSQL attempt, execute noop/HTTP GET/shell, commit outcome before acknowledgement |
 | Retry/DLQ | Immediate job retries published through outbox; exhausted failures create jobs:dlq events |
 | Notifier | Failure-only callbacks with a limited in-memory retry loop; durable notification recovery remains incomplete |
 | Dashboard | Submission, job views, cancellation, periodic HTTP polling |
 | Deployment | Compose, Kubernetes manifests, KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
 
-Workers do not poll PostgreSQL for unfinished jobs. The dispatcher polls the outbox. Automatic abandoned-worker recovery and reconstruction after Redis data loss are not implemented.
+Workers do not poll PostgreSQL for unfinished jobs. The dispatcher polls unpublished outbox events; the recovery loop checks published current pending attempts against Redis. Recovery of already-running jobs and lost callbacks remains unimplemented.
 
 ## Next reliability requirements
 
-- Worker leases/heartbeats, fenced recovery, abandoned-entry reclamation, and durable-state reconciliation after Redis data loss.
+- Keep PostgreSQL as the authoritative job store and Redis Streams as the execution delivery path. The [architecture comparison](ARCHITECTURE.md) records the tradeoffs; a PostgreSQL-only queue remains a benchmark alternative, not the selected next implementation.
+- Benchmark the implemented [delivery-aware reconciliation](REDIS-RECOVERY-DESIGN.md). Old published/pending work is an inspection candidate, not proof of loss. Validate inspection cost, recovery latency, and query plans against realistic backlog.
+- Worker leases/heartbeats and fenced running-job recovery; general PEL/history cleanup beyond best-effort abandoned pre-claim cleanup.
 - Durable delayed job retries with jitter, explicit retryability policy, attempt history, and controlled manual replay. Publication backoff already exists; job retry backoff is a separate feature.
 - Bounded notifier concurrency and persisted completion/failure deliveries with signatures, stable event IDs, and receiver deduplication guidance.
 - Persistent data stores, tested restore, safe stream/outbox retention, readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
@@ -58,6 +62,8 @@ Current request example:
 The HTTP task performs GET and treats non-2xx as failure. Deadlines are enforced; timeout 0 on creation selects the 30-second default. Creation still treats max_retries=0 as the default of three; distinguishing omitted versus explicit zero remains a follow-up API change. Callbacks are only for exhausted failures. Method/headers/body support and success callbacks must not be inferred from this example.
 
 ## Deferred scope
+
+Recovery uses stored receipts, a fenced inspection reservation, bounded batches, and group restoration at 0. Initial grace/batch settings are configurable and need measurement. Age-only redelivery remains a documented alternative; automatic running-job recovery and production-scale performance are not established.
 
 Delayed scheduling and cron follow reliable queue recovery. Priorities/fairness, dependencies, SSE, and a scheduler process should follow concrete demand. Workflow replay, signals, and a Temporal-style SDK are outside the initial project scope.
 

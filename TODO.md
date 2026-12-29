@@ -14,11 +14,18 @@ Implemented design: [Architecture and job delivery](docs/ARCHITECTURE.md). Worke
 
 ## Next: execution recovery and operation
 
+Lifecycle logging and support visibility follow-ups: [Support logging](docs/SUPPORT-LOGGING.md).
+
+- [x] Implement [delivery-aware reconciliation](docs/REDIS-RECOVERY-DESIGN.md): receipt/version metadata, fair reservations, bounded Redis checks, conditional same-attempt repair
+- [x] Restore consumer groups at 0 and recover abandoned deliveries only while PostgreSQL still says pending
+- [x] Test lost messages, healthy backlog, unknown state, concurrent inspections, claim/cancellation races, stale observations, and an actual disposable Redis restart
 - [ ] Add worker leases/heartbeats and Redis pending-entry reclamation; execution-token fencing exists, but abandoned claims are not yet recovered
-- [ ] Reconcile durable jobs after loss of already-published Redis entries; define safe stream retention
+- [x] Define/test receipt bootstrap for legacy published events; same event/attempt, normal worker duplicate guards
+- [ ] Define safe Redis/outbox retention and cleanup of old PEL remnants/tombstones
 - [ ] Persist webhook deliveries and bound notifier concurrency/retries/shutdown
 - [ ] Add delayed job retries, explicit zero-retry submission semantics, and attempt history
 - [ ] Test KEDA scale-up/down under load with bounded execution slots and recovery
+- [ ] Define workload and latency/recovery objectives; benchmark sustained load, bursts, and replica scaling before claiming heavy-load capacity
 - [ ] PersistentVolumeClaim or managed Postgres plus backup/restore — current Kubernetes pod replacement loses local data
 - [ ] Liveness and Readiness probes on all deployments
 - [ ] Namespace isolation — move all resources to a dedicated `job-scheduler` namespace

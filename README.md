@@ -81,6 +81,17 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
 
 ## Architecture
 
+### Design reading guide
+
+| Read | Purpose |
+|---|---|
+| [Architecture and decisions](docs/ARCHITECTURE.md) | Why PostgreSQL plus Redis, atomic two-table submission, dispatcher/worker responsibilities, batch tradeoffs, and implemented limits |
+| [Redis recovery design](docs/REDIS-RECOVERY-DESIGN.md) | Implemented delivery inspection/repair, backlog handling, metadata, races, alternatives, and test evidence |
+| [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
+| [Requirements](docs/REQUIREMENTS.md) and [TODO](TODO.md) | What is delivered and what is still planned |
+
+Delivery recovery is implemented for current pending attempts with matching outbox events. Running-job leases remain future work. Discuss behavioral changes and validation before implementation, and keep docs aligned with tested behavior.
+
 ```mermaid
 flowchart LR
     App[Application or dashboard] --> API
@@ -90,6 +101,9 @@ flowchart LR
     Redis --> Worker[Bounded workers]
     Worker -->|Claim and commit outcome| PG
     Redis --> Notifier[Failure notifier]
+    PG --> Recovery[Delivery inspection inside API]
+    Recovery -->|Inspect receipt| Redis
+    Recovery -->|Guarded outbox repair| PG
 ```
 
 ### Current data flow
@@ -100,10 +114,11 @@ flowchart LR
 4. Success, retry, or exhausted failure is recorded in a database transaction. Retry/failure publication events commit with that transition. The delivery is acknowledged only after durable outcome handling.
 5. The notifier consumes jobs:dlq and attempts failure callbacks. Success callbacks and durable notification recovery remain future work.
 6. KEDA configuration targets unread consumer-group lag, which is compatible with workers fetching only when execution slots are free.
+7. The recovery loop inspects older current pending attempts using stored Redis receipts. It leaves healthy backlog queued and rearms missing/abandoned deliveries after rechecking durable state. Running consumers restore missing groups at 0.
 
-The outbox guarantees retryable publication while PostgreSQL remains intact; external effects are not exactly-once. Automatic recovery of abandoned running jobs, Redis data-loss reconciliation, and reliable callbacks are still pending. Dispatcher claims expire after 60 seconds, so recovery after an interrupted publication may include that delay.
+The outbox provides retryable publication and delivery recovery for unstarted attempts while PostgreSQL remains intact. External effects are not exactly-once. Recovery of abandoned running jobs and reliable callbacks remains pending. Dispatcher claims expire after 60 seconds; delivery inspection has separate grace/batch settings, so recovery is not instantaneous.
 
-See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Upgrading from the old worker requires migration 000003 and a coordinated API/worker deployment.
+See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Apply migrations through 000004 before running the updated API; upgrading from the old snapshot worker still requires coordinated API/worker deployment.
 
 ### Services
 
@@ -415,7 +430,7 @@ Editable fields are `payload`, `max_retries`, `timeout_seconds`, and `callback_u
 
 ## Database Schema
 
-The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and the `job_outbox` table; see [architecture](docs/ARCHITECTURE.md) for ownership and publication semantics.
+The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and `job_outbox`; 000004 adds delivery receipts and inspection scheduling/ownership. See [architecture](docs/ARCHITECTURE.md).
 
 ```sql
 CREATE TABLE jobs (
@@ -441,6 +456,8 @@ Migrations are in `backend/db/migrations/` and run via the `db-migration` Kubern
 
 ### Prometheus metrics
 
+For correlated lifecycle logs and support triage, see [support logging](docs/SUPPORT-LOGGING.md). Recovery test procedures are in [validation and rollout](docs/DURABLE-DISPATCH.md).
+
 Each Go service exposes `/metrics` (Prometheus format).
 
 | Metric | Service | Description |
@@ -450,6 +467,8 @@ Each Go service exposes `/metrics` (Prometheus format).
 | `outbox_publication_failures_total` | api-service | Failed or uncertain publication attempts |
 | `outbox_pending_events` | api-service | Shared database backlog awaiting publication |
 | `outbox_oldest_pending_seconds` | api-service | Age of oldest unpublished event |
+| `delivery_inspections_total` | api-service | Bounded inspection outcomes, including unknown and stale observations |
+| `delivery_repairs_total` | api-service | Committed same-attempt redelivery repairs by reason |
 | `jobs_processed_total` | worker-service | Counter by job type |
 | `jobs_failed_total` | worker-service | Counter by job type |
 | `job_duration_seconds` | worker-service | Histogram by job type |
@@ -570,6 +589,7 @@ distributed-job-scheduler/
 │   │   ├── handlers.go     # Request handlers + guarded edits/cancellation
 │   │   ├── submission.go   # Job + outbox transaction
 │   │   ├── outbox.go       # Retryable, fenced publication
+│   │   ├── recovery.go     # Delivery inspection, reservations, conditional repair
 │   │   ├── models.go       # Job struct
 │   │   ├── db.go           # PostgreSQL connection
 │   │   ├── redis.go        # Redis connection
@@ -597,7 +617,9 @@ distributed-job-scheduler/
 │   │   │   ├── 000001_create_jobs_table.up.sql
 │   │   │   ├── 000002_add_error_message.up.sql
 │   │   │   ├── 000003_add_job_outbox.up.sql
-│   │   │   └── 000003_add_job_outbox.down.sql
+│   │   │   ├── 000003_add_job_outbox.down.sql
+│   │   │   ├── 000004_add_delivery_inspection.up.sql
+│   │   │   └── 000004_add_delivery_inspection.down.sql
 │   │   └── Dockerfile
 │   └── docker-compose.yaml # Local dev (no k8s)
 ├── frontend/
