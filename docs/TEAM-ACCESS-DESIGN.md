@@ -1,6 +1,6 @@
 # S01 — team access and application authentication plan
 
-Status: **proposed implementation plan; no authentication or ownership enforcement is implemented yet.** This follows the locally tested S07 notification changes, including migration 000006. The original [requirements](REQUIREMENTS.md) still describe an unauthenticated development API.
+Status: **approved for implementation; implementation and validation are in progress.** This follows the locally tested S07 notification changes, including migration 000006. The original [requirements](REQUIREMENTS.md) still describe an unauthenticated development API.
 
 ## Agreed product model
 
@@ -36,7 +36,7 @@ Two callers use the same authorization layer with different identities:
 | Backend application | Authorization: Bearer application API key | One application and its owning team |
 | Internal worker, dispatcher, notifier | Private service/database access | Trusted execution of persisted work; no application API key in Redis or callback payloads |
 
-**Proposed choice: Go owns OIDC login, session validation, and authorization.** Next.js provides a narrow same-origin proxy to the fixed Go service. The browser sends its HttpOnly session cookie; the proxy preserves it and forwards only approved routes/methods. Go validates the session itself. This replaces the earlier single-application dashboard credential sketch, which cannot represent a person's access to several teams. The dashboard will not keep a map of application keys or send a global privileged API key.
+**Selected implementation: Go owns OIDC login, session validation, and authorization.** Next.js provides a narrow same-origin proxy to the fixed Go service. The browser sends its HttpOnly session cookie; the proxy preserves it and forwards only approved routes/methods. Go validates the session itself. This replaces the earlier single-application dashboard credential sketch, which cannot represent a person's access to several teams. The dashboard will not keep a map of application keys or send a global privileged API key.
 
 ```mermaid
 flowchart LR
@@ -59,9 +59,9 @@ An identity-provider outage prevents new logins; existing valid scheduler sessio
 
 Application keys have a public lookup identifier and a cryptographically random secret. Store a cryptographic secret hash; show the raw secret once at issuance. Support multiple active keys during rotation, expiry, and revocation. Check active key/application/team state on each request initially; defer caching until measured because it introduces a revocation window. Reject ambiguous requests containing both a session cookie and application credentials rather than choosing one identity silently. Database/authentication errors fail closed with a service error, never anonymous access. Do not log keys, cookies, OAuth codes, or tokens.
 
-## Proposed minimal permissions
+## Selected initial permissions
 
-Membership guarantees viewing. Write permissions need an explicit decision beyond that agreed requirement; propose two fixed roles, with viewer as the default:
+Use two fixed roles, with viewer as the default. Team-wide viewing does not implicitly grant mutation rights:
 
 | Action | Team viewer | Team operator | Application key |
 |---|---|---|---|
@@ -177,6 +177,6 @@ Deployment configuration needs the OIDC issuer/client/redirect details, fixed da
 
 ## Remaining decisions and P0 scope
 
-The user has agreed to team-wide member visibility, multi-team users, multiple applications per team, and application-scoped machine keys. The two human roles, Go-owned OIDC/session flow, provider selection, and operator-managed provisioning are recommendations in this plan, not implemented behavior. Confirm the role policy and select/configure an OIDC provider before those stages; ownership design can be reviewed independently.
+The user has agreed to team-wide member visibility, multi-team users, multiple applications per team, and application-scoped machine keys. Implementation uses the approved viewer/operator policy, Go-owned OIDC sessions, and operator-managed provisioning. OIDC is configurable; an optional local Keycloak profile will supply a reproducible development login without requiring a hosted provider. Status and validation will be updated after the code is complete.
 
 This milestone covers authentication and data authorization. Shell execution restrictions, HTTP/callback destination enforcement (including DNS/redirect behavior), non-root workloads, and network isolation remain S01/P0 work before shared hosting. Webhook signing remains a separate part of S07. Team invitations, custom roles, application transfers, cross-team sharing, per-team infrastructure, and enterprise account administration are deferred.
