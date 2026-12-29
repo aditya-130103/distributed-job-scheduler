@@ -156,7 +156,7 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
             <DetailRow label="Type"         value={job.type} />
             <DetailRow label="Retries"      value={`${job.retry_count} / ${job.max_retries}`} />
             <DetailRow label="Timeout"      value={`${job.timeout_seconds}s`} />
-            <DetailRow label="Duration"     value={`${duration}s`} />
+            <DetailRow label="Turnaround (including queue time)" value={job.status === "completed" || job.status === "failed" ? `${duration}s` : "—"} />
             {job.callback_url && (
               <DetailRow label="Callback URL" value={job.callback_url} />
             )}

@@ -20,17 +20,17 @@ function Metric({ label, value, sub, accent = "text-[#111827]" }: MetricProps) {
 }
 
 export default function SystemHealth({ jobs }: { jobs: Job[] }) {
-  const total = jobs.length;
   const completed = jobs.filter((j) => j.status === "completed").length;
   const failed = jobs.filter((j) => j.status === "failed").length;
   const pending = jobs.filter((j) => j.status === "pending").length;
 
-  const successRate = total > 0 ? Math.round((completed / total) * 100) : 0;
+  const finished = completed + failed;
+  const successRate = finished > 0 ? Math.round((completed / finished) * 100) : 0;
 
   const finishedJobs = jobs.filter(
     (j) => j.status === "completed" || j.status === "failed",
   );
-  const avgRuntime =
+  const avgTurnaround =
     finishedJobs.length > 0
       ? Math.round(
           finishedJobs.reduce(
@@ -45,20 +45,20 @@ export default function SystemHealth({ jobs }: { jobs: Job[] }) {
     <div className="grid grid-cols-2 gap-4">
       <Metric
         label="Success Rate"
-        value={`${successRate}%`}
-        sub={`${completed} of ${total} jobs`}
+        value={finished > 0 ? `${successRate}%` : "—"}
+        sub={`${completed} of ${finished} finished jobs`}
         accent={successRate >= 80 ? "text-[#10B981]" : successRate >= 50 ? "text-[#F59E0B]" : "text-[#EF4444]"}
       />
       <Metric
         label="Failed Jobs"
         value={failed}
-        sub={total > 0 ? `${Math.round((failed / total) * 100)}% failure rate` : "—"}
+        sub={finished > 0 ? `${Math.round((failed / finished) * 100)}% of finished jobs` : "—"}
         accent={failed > 0 ? "text-[#EF4444]" : "text-[#111827]"}
       />
       <Metric
-        label="Avg Runtime"
-        value={avgRuntime > 0 ? `${avgRuntime}s` : "—"}
-        sub="across finished jobs"
+        label="Avg Turnaround"
+        value={finished > 0 ? `${avgTurnaround}s` : "—"}
+        sub="submission to finish, including queue time"
       />
       <Metric
         label="Queue Length"

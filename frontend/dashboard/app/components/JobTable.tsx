@@ -15,7 +15,8 @@ const TYPE_COLORS: Record<string, string> = {
 };
 
 function JobRow({ job }: { job: Job }) {
-  const runtime = Math.round(
+  const finished = job.status === "completed" || job.status === "failed";
+  const turnaround = Math.round(
     (new Date(job.updated_at).getTime() - new Date(job.created_at).getTime()) / 1000,
   );
   return (
@@ -35,7 +36,7 @@ function JobRow({ job }: { job: Job }) {
       </td>
       <td className="px-5 py-3.5"><StatusBadge status={job.status} /></td>
       <td className="px-5 py-3.5 text-sm text-[#6B7280]">
-        {runtime > 0 ? `${runtime}s` : "—"}
+        {finished ? `${turnaround}s` : "—"}
       </td>
       <td className="px-5 py-3.5 text-sm text-[#6B7280]">{fmt(job.created_at)}</td>
       <td className="px-5 py-3.5 text-sm text-[#6B7280]">{fmt(job.updated_at)}</td>
@@ -68,7 +69,7 @@ export default function JobTable({ jobs }: { jobs: Job[] }) {
       <table className="w-full text-left">
         <thead>
           <tr className="border-b border-[#E5E7EB]">
-            {["Job ID", "Type", "Status", "Runtime", "Created", "Updated", ""].map((h) => (
+            {["Job ID", "Type", "Status", "Turnaround", "Created", "Updated", ""].map((h) => (
               <th key={h} className="px-5 py-3 text-xs font-semibold text-[#6B7280] uppercase tracking-wide whitespace-nowrap">
                 {h}
               </th>

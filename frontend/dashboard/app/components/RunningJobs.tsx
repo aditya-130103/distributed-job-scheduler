@@ -1,10 +1,16 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { Job } from "../lib/types";
 import { Loader2 } from "lucide-react";
 
 export default function RunningJobs({ jobs }: { jobs: Job[] }) {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const running = jobs.filter((j) => j.status === "running");
 
   if (running.length === 0) {
@@ -14,7 +20,7 @@ export default function RunningJobs({ jobs }: { jobs: Job[] }) {
           🎉
         </div>
         <p className="text-sm font-medium text-[#111827]">No running jobs</p>
-        <p className="text-xs text-[#6B7280]">Everything has completed.</p>
+        <p className="text-xs text-[#6B7280]">{jobs.filter((j) => j.status === "pending").length} jobs waiting</p>
       </div>
     );
   }
@@ -22,9 +28,9 @@ export default function RunningJobs({ jobs }: { jobs: Job[] }) {
   return (
     <div className="flex flex-col gap-3">
       {running.slice(0, 5).map((job) => {
-        const elapsed = Math.round(
-          (Date.now() - new Date(job.created_at).getTime()) / 1000,
-        );
+        const elapsed = Math.max(0, Math.round(
+          (now - new Date(job.updated_at).getTime()) / 1000,
+        ));
         return (
           <Link
             key={job.id}
@@ -38,7 +44,7 @@ export default function RunningJobs({ jobs }: { jobs: Job[] }) {
               <p className="text-xs font-medium text-[#111827] truncate font-mono">
                 {job.id.slice(0, 12)}…
               </p>
-              <p className="text-xs text-[#6B7280] mt-0.5">{job.type} · {elapsed}s elapsed</p>
+              <p className="text-xs text-[#6B7280] mt-0.5">{job.type} · {elapsed}s this attempt</p>
             </div>
             <div className="w-1.5 h-1.5 rounded-full bg-[#6366F1] animate-pulse shrink-0" />
           </Link>
