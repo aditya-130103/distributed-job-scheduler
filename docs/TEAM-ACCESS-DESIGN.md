@@ -1,6 +1,6 @@
 # S01 — team access and application authentication plan
 
-Status: **approved for implementation; implementation and validation are in progress.** This follows the locally tested S07 notification changes, including migration 000006. The original [requirements](REQUIREMENTS.md) still describe an unauthenticated development API.
+Status: **implemented; validation is recorded in [the operations guide](TEAM-ACCESS.md).** Ownership migrations 000007/000008 follow the S07 notification schema. [Requirements](REQUIREMENTS.md) describe the current authenticated API.
 
 ## Agreed product model
 
@@ -51,9 +51,9 @@ flowchart LR
 
 Use a maintained OIDC implementation with issuer, audience, signature, expiry, state, nonce, and PKCE validation. Identify users by the verified pair (issuer, subject), not a mutable email address. A new successful login creates/updates an identity but grants no team membership. Provision memberships explicitly. Password storage and password-reset flows stay with the identity provider.
 
-The provider is configurable. Its issuer, client registration, and redirect URL must be chosen before login integration; they do not block schema/access-policy work. A local OIDC provider can be an optional development/test fixture. Do not add a production identity service to the core scheduler stack by default.
+The provider is configurable through environment variables; configure its issuer, client registration, and redirect URL before using dashboard login. A local OIDC provider can be an optional development/test fixture. Do not add a production identity service to the core scheduler stack by default.
 
-The Go API stores only hashes of high-entropy session tokens. Cookies use HttpOnly, Secure, SameSite=Lax, and Path=/ in hosted environments, with a bounded lifetime and explicit logout/revocation. Cookie-authenticated mutations require a session-bound CSRF token and allowed-Origin checks; GET must have no mutation effects. OIDC callback state/nonce protect login. Local HTTP cookie behavior must be an explicit loopback development setting. Login transactions store short-lived state/nonce/PKCE data server-side and are consumed once.
+The Go API stores only hashes of high-entropy session tokens. Cookies use HttpOnly, Secure, SameSite=Lax, and Path=/ in hosted environments, with a bounded lifetime and explicit logout/revocation. Cookie-authenticated mutations require a session-bound CSRF token and exact-Origin checks; protected job GET endpoints have no mutation effects. OIDC callback state/nonce protect login. Local HTTP cookie behavior must be an explicit loopback development setting. Login transactions store short-lived state/nonce/PKCE data server-side and are consumed once.
 
 An identity-provider outage prevents new logins; existing valid scheduler sessions may continue until their expiry or local revocation. Local user disablement and membership changes are checked in PostgreSQL. Provider-side logout alone must not be presented as instant revocation of every scheduler session.
 
@@ -77,7 +77,7 @@ Removing membership prevents subsequent authorization for that team, even with a
 
 ## Data changes
 
-| Table / record | Planned change and invariant |
+| Table / record | Implemented change and invariant |
 |---|---|
 | teams | Stable ID, unique identifier/slug, name, lifecycle state |
 | users | Stable ID, unique (oidc_issuer, oidc_subject), profile fields, enabled state |
@@ -85,7 +85,7 @@ Removing membership prevents subsequent authorization for that team, even with a
 | applications | ID, team_id foreign key, name/slug unique within a team, enabled state; ownership immutable in v1 |
 | api_keys | Public key ID, application_id foreign key, secret hash, expiry, revocation and creation metadata; multiple keys per application |
 | user_sessions | Hashed opaque token, user ID, expiry/revocation metadata; no membership claims trusted indefinitely from a cookie |
-| oidc_login_transactions | Short-lived state/nonce/PKCE verifier and validated return path, consumed once; expired login/session rows need bounded cleanup |
+| oidc_login_transactions | Short-lived state/nonce/PKCE verifier with a fixed dashboard return path, consumed once; expired login/session rows need bounded cleanup |
 | jobs | Required team_id and application_id; nullable submitting user/key identifiers for attribution, without fabricating actors for legacy jobs |
 | job_outbox / webhook_deliveries / webhook_attempts | Retain existing job references and ownership protocols; external reads/actions authorize through the parent job |
 
@@ -97,7 +97,7 @@ Submission atomically inserts the scoped job and outbox obligation as before. Hu
 
 Add a typed principal and access scope to the API. Authenticate first, then resolve requested team/application selectors against current memberships or the key's fixed application. Request headers/query parameters are selectors, not evidence of authority. Reject missing/invalid credentials with 401, denied capabilities within an authorized scope with 403, and foreign/unknown team/application/job identifiers with the same 404 behavior. Dependency errors must remain 503 rather than looking like missing jobs.
 
-| Route / responsibility | Planned behavior |
+| Route / responsibility | Implemented behavior |
 |---|---|
 | /auth/login, /auth/callback, /auth/logout | OIDC entry/callback and session lifecycle; logout uses a CSRF-protected mutation |
 | GET /me | Authenticated human identity and session bootstrap/CSRF support; no application secrets |
@@ -177,6 +177,6 @@ Deployment configuration needs the OIDC issuer/client/redirect details, fixed da
 
 ## Remaining decisions and P0 scope
 
-The user has agreed to team-wide member visibility, multi-team users, multiple applications per team, and application-scoped machine keys. Implementation uses the approved viewer/operator policy, Go-owned OIDC sessions, and operator-managed provisioning. OIDC is configurable; an optional local Keycloak profile will supply a reproducible development login without requiring a hosted provider. Status and validation will be updated after the code is complete.
+The user has agreed to team-wide member visibility, multi-team users, multiple applications per team, and application-scoped machine keys. Implementation uses the approved viewer/operator policy, Go-owned OIDC sessions, and operator-managed provisioning. OIDC is configurable; an optional local Keycloak profile will supply a reproducible development login without requiring a hosted provider. Setup, migration, and revocation procedures are in [TEAM-ACCESS.md](TEAM-ACCESS.md).
 
 This milestone covers authentication and data authorization. Shell execution restrictions, HTTP/callback destination enforcement (including DNS/redirect behavior), non-root workloads, and network isolation remain S01/P0 work before shared hosting. Webhook signing remains a separate part of S07. Team invitations, custom roles, application transfers, cross-team sharing, per-team infrastructure, and enterprise account administration are deferred.

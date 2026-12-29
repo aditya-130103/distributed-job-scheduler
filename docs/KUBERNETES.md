@@ -1,5 +1,8 @@
 # Kubernetes Setup Guide
 
+Current access requirements: configure the HTTPS dashboard origin, OIDC provider/client, optional runtime client Secret, and TLS certificate. Apply ownership migrations through 000008 before API startup. Existing installs require explicit legacy-job mapping. Follow [team access setup](TEAM-ACCESS.md); older commands below assume these prerequisites. API metrics now use the private service port 9090.
+
+
 This guide walks through the complete Kubernetes deployment from a fresh machine.
 For local Docker Compose dev, see the [Quick Start in README](../README.md#quick-start-local-dev).
 

@@ -16,13 +16,14 @@ Implemented design: [Architecture and job delivery](docs/ARCHITECTURE.md). Worke
 
 Lifecycle logging and support visibility follow-ups: [Support logging](docs/SUPPORT-LOGGING.md).
 
-Next P0 design: [team access and application authentication](docs/TEAM-ACCESS-DESIGN.md), proposed and not yet implemented.
+Implemented access boundary: [design](docs/TEAM-ACCESS-DESIGN.md) and [setup/upgrade](docs/TEAM-ACCESS.md).
 
-- [ ] Add team/application ownership, user memberships, application keys, and an explicit legacy-job migration
-- [ ] Authenticate and scope every job/notification query and mutation; test cross-team and cross-application denial
-- [ ] Add OIDC user sessions and team-role authorization with operator-managed membership provisioning
-- [ ] Integrate login, team/application selectors, scoped summaries/pagination, and stale-request handling into the dashboard
-- [ ] Validate credential rotation, membership removal, and coordinated auth rollout; finish shell/destination restrictions before shared hosting
+- [x] Add team/application ownership, user memberships, application keys, and an explicit legacy-job migration
+- [x] Authenticate and scope every job/notification query and mutation; test cross-team and cross-application denial
+- [x] Add OIDC user sessions and team-role authorization with operator-managed membership provisioning
+- [x] Integrate login, team/application selectors, scoped summaries/pagination, and stale-request handling into the dashboard
+- [x] Test credential revocation and membership removal; document coordinated ownership migration and auth rollout
+- [ ] Finish shell/destination restrictions and deployment isolation before shared hosting
 
 - [x] Implement [delivery-aware reconciliation](docs/REDIS-RECOVERY-DESIGN.md): receipt/version metadata, fair reservations, bounded Redis checks, conditional same-attempt repair
 - [x] Restore consumer groups at 0 and recover abandoned deliveries only while PostgreSQL still says pending

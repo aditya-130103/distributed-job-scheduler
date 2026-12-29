@@ -8,6 +8,8 @@ Start with `job_id` from the submission response or dashboard. The API also retu
 
 | Field | Meaning |
 |---|---|
+| team_id / application_id | Authorized request scope; application_id is empty for a team-wide selector |
+| user_id / key_id | Authenticated actor UUID; credentials, cookies and OAuth codes are never logged |
 | job_id | Stable job identifier across submission, retries, and callback delivery |
 | attempt | Zero-based execution generation: initial attempt is 0 |
 | event_id | Execution publication ID or notification delivery ID, according to the event; retries preserve the corresponding ID |

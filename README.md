@@ -1,5 +1,8 @@
 # Distributed Job Scheduler
 
+> Job endpoints now require an application API key or an OIDC user session. Start with [team access setup and migration](docs/TEAM-ACCESS.md); existing jobs must be mapped before enabling the new API. Optional local Keycloak supports browser login. Job lists now return {jobs, next_cursor}; API metrics moved to private port 9090.
+
+
 A distributed job scheduling system built with Go microservices, deployed on Kubernetes (kind). Supports three job types with retry logic, a dead-letter queue, autoscaling via KEDA, and a full observability stack with Prometheus and Grafana.
 
 ---
@@ -72,7 +75,7 @@ PostgreSQL and Redis use named volumes: normal restarts and `make down` retain d
 ### Submit your first job
 
 ```bash
-curl -X POST http://localhost:3001/jobs \
+curl -H "Authorization: Bearer $SCHEDULER_API_KEY" -X POST http://localhost:3001/jobs \
   -H "Content-Type: application/json" \
   -d '{"type": "noop", "max_retries": 3}'
 ```
@@ -91,7 +94,7 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
 | [Redis recovery design](docs/REDIS-RECOVERY-DESIGN.md) | Implemented delivery inspection/repair, backlog handling, metadata, races, alternatives, and test evidence |
 | [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
 | [Durable notifications](docs/WEBHOOK-DELIVERY.md) | Completion/failure callbacks, persisted retries, notifier crash recovery, inspection and replay |
-| [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Proposed team/application ownership, human login, machine keys, dashboard selectors, and staged rollout; not implemented yet |
+| [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Implemented ownership, OIDC login, application keys, scoped dashboard, and staged rollout; [operations guide](docs/TEAM-ACCESS.md) |
 | [Persistent storage and recovery](docs/PERSISTENCE.md) | Volume choices, Redis AOF, existing-install cutover, backup/restore, and durability limits |
 | [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
 | [Requirements](docs/REQUIREMENTS.md) and [TODO](TODO.md) | What is delivered and what is still planned |
@@ -127,7 +130,7 @@ flowchart LR
 
 The outbox preserves publication obligations for new work, execution retries, and recovered worker leases while PostgreSQL remains intact. External effects are not exactly-once; HTTP receivers must honor the stable Idempotency-Key to deduplicate retries. Callbacks use their own stable event ID for receiver deduplication. Legacy running rows without leases and historical callbacks without delivery records require manual handling. Dispatch, delivery inspection, and execution recovery have separate timing controls.
 
-See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000006 before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
+See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000008 using the [staged ownership procedure](docs/TEAM-ACCESS.md#existing-installation-staged-migration) before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
 
 ### Services
 
@@ -444,15 +447,15 @@ Editable fields are `payload`, `max_retries`, `timeout_seconds`, and `callback_u
 Callbacks are sent on completion and final failure when callback_url is configured. Notification status is separate from job status:
 
 ```bash
-curl http://localhost:3001/jobs/JOB_UUID/notification
-curl -X POST http://localhost:3001/jobs/JOB_UUID/notification/replay
+curl -H "Authorization: Bearer $SCHEDULER_API_KEY" http://localhost:3001/jobs/JOB_UUID/notification
+curl -H "Authorization: Bearer $SCHEDULER_API_KEY" -X POST http://localhost:3001/jobs/JOB_UUID/notification/replay
 ```
 
 Replay returns 202 only for exhausted deliveries; active or delivered records return 409. No notification record returns 404. Replay preserves the event ID and attempt history and never reruns the job. See [retry policy, receiver deduplication, and upgrade steps](docs/WEBHOOK-DELIVERY.md).
 
 ## Database Schema
 
-The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and `job_outbox`; 000004 adds delivery inspection; 000005 adds worker identity, lease expiry, and execution deadlines; 000006 adds webhook_deliveries and webhook_attempts. See [architecture](docs/ARCHITECTURE.md).
+The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and `job_outbox`; 000004 adds delivery inspection; 000005 adds worker identity, lease expiry, and execution deadlines; 000006 adds webhook_deliveries and webhook_attempts; 000007/000008 add identities and required team/application ownership. See [architecture](docs/ARCHITECTURE.md).
 
 ```sql
 CREATE TABLE jobs (
@@ -480,7 +483,7 @@ Migrations are in `backend/db/migrations/` and run via the `db-migration` Kubern
 
 For correlated lifecycle logs and support triage, see [support logging](docs/SUPPORT-LOGGING.md). Recovery test procedures are in [validation and rollout](docs/DURABLE-DISPATCH.md).
 
-Each Go service exposes `/metrics` (Prometheus format).
+Each Go service exposes metrics internally: API on 9090, worker/notifier on 9091. The public API listener does not expose /metrics.
 
 | Metric | Service | Description |
 |---|---|---|

@@ -1,6 +1,6 @@
 # Requirements and implementation scope
 
-Updated 2026-12-29. See [architecture](ARCHITECTURE.md) for the implemented flow and [tests/rollout](DURABLE-DISPATCH.md) for validation and upgrading.
+Updated 2026-12-30. See [architecture](ARCHITECTURE.md) for the implemented flow and [tests/rollout](DURABLE-DISPATCH.md) for validation and upgrading.
 
 ## Purpose
 
@@ -34,7 +34,7 @@ Build a durable background-job service for Go applications: accept work asynchro
 | Worker | Read Redis identifiers, claim current PostgreSQL attempt, execute noop/HTTP GET/shell, commit outcome before acknowledgement |
 | Retry/DLQ | Immediate job retries published through outbox; exhausted failures create jobs:dlq events |
 | Notifier | Poll due PostgreSQL notifications; bounded HTTP sends, durable backoff, fenced claim recovery, delivery history, and controlled replay |
-| Dashboard | Submission, job views, cancellation, periodic HTTP polling |
+| Dashboard | OIDC login, team/application selectors, role-aware submission/cancellation, scoped totals and bounded polling |
 | Deployment | Compose named volumes; single-replica PostgreSQL/Redis StatefulSets with PVCs and Redis AOF; KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
 
 Workers receive Redis identifiers and claim/renew specific PostgreSQL executions. The API dispatcher polls unpublished events, delivery inspection checks published pending attempts, and execution recovery retries or fails expired running leases. Legacy running rows without leases and historical callbacks lacking durable delivery records remain outside automatic recovery.
@@ -50,20 +50,22 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 - Callback signing/secret management, outbound destination authorization, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery and stable IDs are implemented.
 - Validate Kubernetes PVC reuse after pod replacement; define backup/restore objectives and automate off-host backups and recurring restore drills. Configured volumes do not provide database HA or protection from losing kind nodes.
 - Safe stream/outbox retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
-- Authentication, tenant authorization, submission idempotency, per-type payload validation, and controlled outbound destinations. Public/shared deployments must not expose unrestricted shell execution.
-- Server-side pagination, bounded telemetry labels, and recovery runbooks.
+- Submission idempotency, per-type payload validation, and controlled outbound destinations. Public/shared deployments must not expose unrestricted shell execution.
+- Measure scoped pagination/summary query plans and maintain recovery runbooks.
 
 ## Application integration target
 
-### Proposed team access model — not implemented
+### Implemented team and application access
 
-The [S01 implementation plan](TEAM-ACCESS-DESIGN.md) defines teams as tenants. A team owns multiple applications; users can belong to multiple teams and view all applications' jobs within an authorized team. The dashboard selects a team and optionally an application. Machine API keys remain scoped to one application. Backend membership/ownership checks must cover lists, totals, details, edits, cancellation, and notification inspection/replay. Human write roles and the login/provider integration are proposed in the plan; this repository does not yet enforce them.
+Teams own applications; users may belong to multiple teams as viewers or operators. Go validates OIDC sessions for people and hashed, expiring, revocable application keys for machines. Every job and notification operation is scoped; keys cannot read another application in the same team. Login grants no membership automatically. The dashboard provides login, team/application selection, scoped totals, cursor pagination, and stale-request cancellation. See [design](TEAM-ACCESS-DESIGN.md) and [setup/migration](TEAM-ACCESS.md).
+
+Existing jobs require explicit mapping before migration 000008. API metrics use a private listener on 9090. Human writes require an operator role, a selected application for submission, and CSRF/Origin validation. Shell/outbound destination restrictions remain P0 work.
 
 ### Job and notification contract
 
 A caller should submit a named task, receive a job ID, inspect state/results/attempts, cancel when permitted, and receive a signed terminal event. Current completion/failure callbacks are durable but unsigned. A Go client and registered-handler API can make this reusable outside the repository.
 
-Current request example:
+Current request body example (send an application Bearer key; human submission also selects team/application):
 
 ```json
 {

@@ -1,5 +1,8 @@
 # Prometheus & Grafana — Complete Guide
 
+API metrics now use the private port 9090. The public API and dashboard proxy do not serve /metrics. The API ServiceMonitor targets the metrics service port; keep it inside the cluster.
+
+
 ## Why we need Prometheus
 
 HPA needs metrics to make scaling decisions. metrics-server provides CPU/memory (built-in resources). But application-level metrics — how many jobs were submitted, how many failed, how long they took — don't exist anywhere by default. Your services need to collect and expose them, and Prometheus needs to scrape and store them.
@@ -83,7 +86,7 @@ func initMetrics() {
 }
 ```
 
-`/metrics` endpoint registered in `main.go`:
+`/metrics` endpoint registered on the separate private listener in `routes.go`:
 ```go
 mux.Handle("GET /metrics", promhttp.Handler())
 ```
@@ -214,7 +217,7 @@ kubectl get prometheus -n monitoring -o jsonpath='{.spec.serviceMonitorSelector}
 Prometheus Operator is configured with `serviceMonitorNamespaceSelector: {}` — watches all namespaces. So ServiceMonitors can live in `default` alongside your services.
 
 Our ServiceMonitors (`k8s/prometheus/`):
-- `api-service-monitor.yaml` — scrapes port `http` (3001) on api-service
+- `api-service-monitor.yaml` — scrapes port `metrics` (9090) on api-service
 - `worker-notifier-monitors.yaml` — scrapes port `metrics` (9091) on worker and notifier
 
 Port names must match the Service port name — not the number. So the Service needs named ports:

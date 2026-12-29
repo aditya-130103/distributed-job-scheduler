@@ -1,6 +1,8 @@
 # Architecture and job delivery
 
-Updated 2026-12-29. Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004; execution leases and interrupted-worker recovery use 000005; durable notifications use 000006.
+Updated 2026-12-30. Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004; execution leases and interrupted-worker recovery use 000005; durable notifications use 000006; team/application access uses 000007/000008.
+
+Authentication now precedes job access: OIDC sessions authorize current human memberships; application keys authorize one application. Ownership is validated inside data operations. See [design](TEAM-ACCESS-DESIGN.md) and [setup/migration](TEAM-ACCESS.md).
 
 ## How to revise this design
 

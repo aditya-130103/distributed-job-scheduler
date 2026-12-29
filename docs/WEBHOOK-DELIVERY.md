@@ -41,7 +41,7 @@ flowchart TD
 - The payload preserves job_id, type, status, error, and string retry_count. failed_at is supplied on failures; occurred_at and event_id are present on both outcomes. Idempotency-Key and X-Scheduler-Event-ID headers contain event_id. A 2xx is receiver acceptance, not proof of downstream business processing.
 - Attempt history records reservation time, completion time, HTTP status, and a bounded error category. Receiver bodies, URLs with credentials, and payloads are not logged. Claimed-but-unconfirmed attempts become unknown after lease expiry.
 
-GET /jobs/{id}/notification returns delivery status and the latest 20 attempt records (404 if no notification exists). POST /jobs/{id}/notification/replay accepts only exhausted records, resets their per-replay attempt budget, increments replay_count, and preserves event ID/history. Concurrent replay requests cannot both succeed. Delivered or active deliveries return 409. These endpoints share the repository's current unauthenticated development API boundary; do not expose them publicly without authorization controls.
+GET /jobs/{id}/notification returns delivery status and the latest 20 attempt records (404 if no notification exists). POST /jobs/{id}/notification/replay accepts only exhausted records, resets their per-replay attempt budget, increments replay_count, and preserves event ID/history. Concurrent replay requests cannot both succeed. Delivered or active deliveries return 409. These endpoints authorize through the owning job. Team viewers can inspect; operators and the owning application's key can replay. See [team access](TEAM-ACCESS.md). The historical rollout below covers S07; current binaries also require the ownership migration through 000008.
 
 ## Upgrade and rollback
 
