@@ -18,4 +18,7 @@ spec:
         address: redis.default.svc.cluster.local:6379
         stream: jobs
         consumerGroup: workers
-        pendingEntriesCount: "10"
+        # Workers only read when a slot is free. Pending entries are bounded by
+        # active slots; unread consumer-group lag exposes the waiting backlog.
+        lagCount: "10"
+        activationLagCount: "0"

@@ -6,6 +6,7 @@ import (
 )
 
 type Job struct {
+	ExecutionToken string          `json:"-"`
 	ID             string          `json:"id"`
 	Type           string          `json:"type"`
 	Status         string          `json:"status"`

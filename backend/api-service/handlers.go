@@ -3,15 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
 	"strconv"
 	"time"
 
-	redis "github.com/redis/go-redis/v9"
 	"github.com/google/uuid"
-
 )
 
 func writeError(w http.ResponseWriter, message string, code int) {
@@ -91,9 +90,15 @@ func getJobHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func createJobHandler(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeError(w, err.Error(), http.StatusInternalServerError)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, "request body exceeds 1 MiB", http.StatusRequestEntityTooLarge)
+		} else {
+			writeError(w, "failed to read request body", http.StatusBadRequest)
+		}
 		return
 	}
 	defer r.Body.Close()
@@ -119,8 +124,8 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "max_retries must be >= 0", http.StatusBadRequest)
 		return
 	}
-	if req.TimeoutSeconds < 0 {
-		writeError(w, "timeout_seconds must be >= 0", http.StatusBadRequest)
+	if req.TimeoutSeconds < 0 || req.TimeoutSeconds > 3600 {
+		writeError(w, "timeout_seconds must be between 0 (default) and 3600", http.StatusBadRequest)
 		return
 	}
 
@@ -145,36 +150,14 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:      now,
 	}
 
-	_, err = db.Exec(context.Background(),
-		"INSERT INTO jobs (id, type, status, payload, max_retries, retry_count, timeout_seconds, callback_url, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-		job.ID, job.Type, job.Status, job.Payload, job.MaxRetries, job.RetryCount, job.TimeoutSeconds, job.CallbackURL, job.CreatedAt, job.UpdatedAt)
-	if err != nil {
-		writeError(w, err.Error(), http.StatusInternalServerError)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	if err := persistJob(ctx, job); err != nil {
+		log.Printf("failed to accept job %s: %v", job.ID, err)
+		writeError(w, "failed to persist job", http.StatusInternalServerError)
 		return
 	}
-
 	jobsSubmittedTotal.WithLabelValues(job.Type).Inc()
-
-	err = redisClient.XAdd(context.Background(), &redis.XAddArgs{
-		Stream: "jobs",
-		MaxLen: 10000,
-		Approx: true,
-		Values: map[string]any{
-			"id":              job.ID,
-			"type":            job.Type,
-			"status":          job.Status,
-			"payload":         string(job.Payload),
-			"max_retries":     job.MaxRetries,
-			"retry_count":     job.RetryCount,
-			"timeout_seconds": job.TimeoutSeconds,
-			"callback_url":    job.CallbackURL,
-			"created_at":      job.CreatedAt.Format(time.RFC3339),
-			"updated_at":      job.UpdatedAt.Format(time.RFC3339),
-		},
-	}).Err()
-	if err != nil {
-		log.Printf("failed to publish job %s to Redis: %v", job.ID, err)
-	}
 
 	writeJSON(w, http.StatusCreated, job)
 }
@@ -193,76 +176,89 @@ func getJobByIdHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, job)
 }
 
+// Only fields that cannot bypass execution ownership are writable.
+type updateJobRequest struct {
+	Payload        json.RawMessage `json:"payload"`
+	MaxRetries     *int            `json:"max_retries"`
+	TimeoutSeconds *int            `json:"timeout_seconds"`
+	CallbackURL    *string         `json:"callback_url"`
+}
+
 func updateJobHandler(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	row := db.QueryRow(context.Background(),
-		"SELECT id, type, status, payload, max_retries, retry_count, timeout_seconds, callback_url, error_message, created_at, updated_at FROM jobs WHERE id = $1", id)
-
-	var job Job
-	if err := row.Scan(&job.ID, &job.Type, &job.Status, &job.Payload, &job.MaxRetries, &job.RetryCount, &job.TimeoutSeconds, &job.CallbackURL, &job.ErrorMessage, &job.CreatedAt, &job.UpdatedAt); err != nil {
-		writeError(w, "job not found", http.StatusNotFound)
+	if _, err := uuid.Parse(id); err != nil {
+		writeError(w, "invalid job id", http.StatusBadRequest)
 		return
 	}
-
 	defer r.Body.Close()
-	var req Job
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, err.Error(), http.StatusBadRequest)
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	decoder.DisallowUnknownFields()
+	var req updateJobRequest
+	if err := decoder.Decode(&req); err != nil {
+		writeError(w, "invalid update; only payload, max_retries, timeout_seconds and callback_url are editable", http.StatusBadRequest)
 		return
 	}
-
-	if req.Status != "" {
-		job.Status = req.Status
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writeError(w, "expected a single JSON object", http.StatusBadRequest)
+		return
 	}
-	if req.Payload != nil {
-		job.Payload = req.Payload
+	if req.MaxRetries != nil && *req.MaxRetries < 0 {
+		writeError(w, "max_retries must be >= 0", http.StatusBadRequest)
+		return
 	}
-	if req.MaxRetries != 0 {
-		job.MaxRetries = req.MaxRetries
+	if req.TimeoutSeconds != nil && (*req.TimeoutSeconds <= 0 || *req.TimeoutSeconds > 3600) {
+		writeError(w, "timeout_seconds must be between 1 and 3600", http.StatusBadRequest)
+		return
 	}
-	if req.RetryCount != 0 {
-		job.RetryCount = req.RetryCount
-	}
-	if req.TimeoutSeconds != 0 {
-		job.TimeoutSeconds = req.TimeoutSeconds
-	}
-	if req.CallbackURL != "" {
-		job.CallbackURL = req.CallbackURL
-	}
-
-	_, err := db.Exec(context.Background(),
-		"UPDATE jobs SET status = $1, payload = $2, max_retries = $3, retry_count = $4, timeout_seconds = $5, callback_url = $6, updated_at = $7 WHERE id = $8",
-		job.Status, job.Payload, job.MaxRetries, job.RetryCount, job.TimeoutSeconds, job.CallbackURL, time.Now(), id)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	tag, err := db.Exec(ctx, `UPDATE jobs
+        SET payload=COALESCE($1::jsonb,payload), max_retries=COALESCE($2,max_retries),
+            timeout_seconds=COALESCE($3,timeout_seconds), callback_url=COALESCE($4,callback_url), updated_at=now()
+        WHERE id=$5 AND status='pending' AND retry_count=0`,
+		req.Payload, req.MaxRetries, req.TimeoutSeconds, req.CallbackURL, id)
 	if err != nil {
-		writeError(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("update job %s: %v", id, err)
+		writeError(w, "failed to update job", http.StatusInternalServerError)
 		return
 	}
-
+	if tag.RowsAffected() == 0 {
+		writeMutationConflict(ctx, w, id, "job can only be edited before its first execution")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": "job updated successfully"})
 }
 
 func cancelJobHandler(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	row := db.QueryRow(context.Background(),
-		"SELECT id, type, status, payload, max_retries, retry_count, timeout_seconds, callback_url, error_message, created_at, updated_at FROM jobs WHERE id = $1", id)
-
-	var job Job
-	if err := row.Scan(&job.ID, &job.Type, &job.Status, &job.Payload, &job.MaxRetries, &job.RetryCount, &job.TimeoutSeconds, &job.CallbackURL, &job.ErrorMessage, &job.CreatedAt, &job.UpdatedAt); err != nil {
-		writeError(w, "job not found", http.StatusNotFound)
+	if _, err := uuid.Parse(id); err != nil {
+		writeError(w, "invalid job id", http.StatusBadRequest)
 		return
 	}
-
-	if job.Status == "running" || job.Status == "completed" || job.Status == "cancelled" {
-		writeError(w, "job is not cancellable", http.StatusBadRequest)
-		return
-	}
-
-	_, err := db.Exec(context.Background(),
-		"UPDATE jobs SET status = 'cancelled', updated_at = $1 WHERE id = $2", time.Now(), id)
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	// Competes atomically with the worker's pending -> running claim.
+	tag, err := db.Exec(ctx, `UPDATE jobs SET status='cancelled', updated_at=now()
+        WHERE id=$1 AND status='pending'`, id)
 	if err != nil {
-		writeError(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("cancel job %s: %v", id, err)
+		writeError(w, "failed to cancel job", http.StatusInternalServerError)
 		return
 	}
-
+	if tag.RowsAffected() == 0 {
+		writeMutationConflict(ctx, w, id, "only pending jobs can be cancelled")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"message": "job cancelled successfully"})
+}
+
+func writeMutationConflict(ctx context.Context, w http.ResponseWriter, id, message string) {
+	var exists bool
+	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM jobs WHERE id=$1)", id).Scan(&exists); err != nil {
+		writeError(w, "failed to query job", http.StatusInternalServerError)
+	} else if !exists {
+		writeError(w, "job not found", http.StatusNotFound)
+	} else {
+		writeError(w, message, http.StatusConflict)
+	}
 }

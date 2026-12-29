@@ -27,8 +27,20 @@ func main() {
 
 	initMetrics()
 
+	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
+	defer stopDispatch()
+	dispatchDone := make(chan struct{})
+	go func() {
+		defer close(dispatchDone)
+		(&outboxDispatcher{db: db, redis: redisClient}).run(dispatchCtx)
+	}()
+
 	fmt.Println("Starting API Service")
-	fmt.Println("API Service is running on http://localhost:3001")
+	address := os.Getenv("HTTP_ADDR")
+	if address == "" {
+		address = ":3001"
+	}
+	log.Printf("API Service listening on %s", address)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", homeHandler)
@@ -40,8 +52,10 @@ func main() {
 	mux.Handle("GET /metrics", promhttp.Handler())
 
 	srv := &http.Server{
-		Addr:    ":3001",
-		Handler: middleware(mux),
+		Addr:              address,
+		Handler:           middleware(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
@@ -58,7 +72,9 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatalf("forced shutdown: %v", err)
+		log.Printf("forced shutdown: %v", err)
 	}
+	stopDispatch()
+	<-dispatchDone
 	log.Println("api-service stopped")
 }

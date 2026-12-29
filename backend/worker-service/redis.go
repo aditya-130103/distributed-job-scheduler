@@ -3,11 +3,11 @@ package main
 import (
 	"context"
 	"fmt"
+	redis "github.com/redis/go-redis/v9"
 	"log"
 	"os"
-    redis "github.com/redis/go-redis/v9"
+	"time"
 )
-
 
 var redisClient *redis.Client
 
@@ -15,7 +15,9 @@ func initRedis() {
 	redisHost := os.Getenv("REDIS_HOST")
 	redisPort := os.Getenv("REDIS_PORT")
 	redisClient = redis.NewClient(&redis.Options{
-		Addr: fmt.Sprintf("%s:%s", redisHost, redisPort),
+		Addr:        fmt.Sprintf("%s:%s", redisHost, redisPort),
+		DialTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 2 * time.Second,
+		ContextTimeoutEnabled: true, MaxRetries: -1,
 	})
 	_, err := redisClient.Ping(context.Background()).Result()
 	if err != nil {
