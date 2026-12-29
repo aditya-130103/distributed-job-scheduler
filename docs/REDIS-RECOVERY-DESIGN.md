@@ -1,6 +1,6 @@
 # Redis delivery recovery: design and reasoning
 
-Updated 2026-12-29. **Implemented with migration 000004 and real PostgreSQL/Redis integration tests.** This recovers delivery **before an execution is claimed**. Running-job leases and durable callback recovery remain separate milestones. See [architecture](ARCHITECTURE.md) and [validation/rollout](DURABLE-DISPATCH.md).
+Updated 2026-12-29. **Implemented with migration 000004 and real PostgreSQL/Redis integration tests.** This recovers delivery **before an execution is claimed**. Running work uses the separate [execution-lease protocol](WORKER-RECOVERY-DESIGN.md); durable callback recovery remains future work. See [architecture](ARCHITECTURE.md) and [validation/rollout](DURABLE-DISPATCH.md).
 
 ## 1. Why the outbox needs delivery recovery
 
@@ -121,7 +121,7 @@ Finishing a normal inspection also compares its token and publication snapshot b
 | Retry Redis publication | No |
 | Restore delivery before execution | No |
 | Retry a committed execution failure | Yes |
-| Recover running execution | Separate, unimplemented lease policy |
+| Recover expired running execution | Yes, when budget permits; separate execution-lease protocol |
 
 ## 5. Abandoned deliveries and group restoration
 
@@ -135,7 +135,7 @@ Notifier restoration only restores consumption of retained/new DLQ messages. It 
 
 An older published row with a NULL receipt gets a bootstrap replay after grace and a successful Redis check. The next confirmed publication establishes a receipt, ending blind bootstrap replay. Older duplicates may remain; normal worker claims handle them. Pending jobs with no matching outbox event are not backfilled by this mechanism.
 
-Running jobs are excluded regardless of Redis idle time. They need persisted leases, heartbeats, fenced recovery, and a side-effect policy. Execution tokens fence database outcomes; they cannot undo an HTTP action already performed.
+Running jobs are excluded from delivery inspection regardless of Redis idle time. They use persisted leases, heartbeats, and the separate execution reaper. Execution tokens fence database outcomes; they cannot undo an HTTP action already performed.
 
 ## 6. Load controls and observability
 
@@ -172,8 +172,8 @@ Pending-age/recovery-latency dashboards, repeated-redelivery alerts, load benchm
 | Worker/notifier loop experiences stream/group deletion | Same consumer process resumes |
 | Migration up/down and prior outbox/duplicate tests | Compatibility and existing guards preserved |
 
-See the [manual Redis data-loss experiment](DURABLE-DISPATCH.md#manual-redis-data-loss-experiment) for the process-level check. Tests establish specific failure and concurrency behavior, not heavy-load throughput, Kubernetes failover, safe trimming, running-worker recovery, callback durability, or exactly-once external effects.
+See the [manual Redis data-loss experiment](DURABLE-DISPATCH.md#manual-redis-data-loss-experiment) for the process-level check. These delivery tests establish specific failure/concurrency behavior, not heavy-load throughput, Kubernetes failover, safe trimming, callback durability, or exactly-once effects. Running-execution tests are documented in the [worker recovery guide](WORKER-RECOVERY-DESIGN.md).
 
 ## Interview explanation
 
-"The outbox covers publication failures, but Redis can lose a confirmed message. I persist its receipt and inspect current pending attempts in bounded, fairly scheduled batches. Healthy backlog stays queued. A lost or abandoned delivery is rechecked against the job and publication under short database locks, then the same outbox event becomes publishable without consuming an execution retry. Worker claims are still required because the stores cannot be checked atomically. I tested stream/group loss, backlog, stale inspectors, and claim/cancellation races. Recovery of already-running jobs needs a separate lease protocol."
+"The outbox covers publication failures, but Redis can lose a confirmed message. I persist its receipt and inspect current pending attempts in bounded, fairly scheduled batches. Healthy backlog stays queued. A lost or abandoned delivery is rechecked against the job and publication under short database locks, then the same outbox event becomes publishable without consuming an execution retry. Worker claims are still required because the stores cannot be checked atomically. I tested stream/group loss, backlog, stale inspectors, and claim/cancellation races. Already-running executions use a separate lease protocol."

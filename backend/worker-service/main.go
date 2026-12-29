@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"log"
 	"log/slog"
 	"os"
@@ -20,6 +21,11 @@ func main() {
 		slog.Debug("config.environment_only")
 	}
 	consumerName, err := os.Hostname()
+	if err != nil {
+		log.Fatal(err)
+	}
+	consumerName += "-" + rand.Text()
+	lease, err := loadLeaseConfig()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -49,12 +55,12 @@ func main() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		consumeJobs(fetchCtx, workCtx, consumerName, concurrency)
+		consumeJobs(fetchCtx, workCtx, consumerName, concurrency, lease)
 	}()
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(quit)
-	slog.Info("service.started", "consumer", consumerName, "concurrency", concurrency, "drain_seconds", 20)
+	slog.Info("service.started", "consumer", consumerName, "concurrency", concurrency, "drain_seconds", 20, "execution_lease_seconds", lease.Duration.Seconds())
 	<-quit
 	stopFetch()
 	log.Println("stopped fetching; draining active jobs for up to 20 seconds")
@@ -62,9 +68,7 @@ func main() {
 	case <-done:
 	case <-time.After(20 * time.Second):
 		stopWork()
-		// Unfinished claims are intentionally left visible. Automatic recovery
-		// needs the subsequent worker-lease/reclaimer milestone.
-		log.Println("drain deadline exceeded; unfinished claims require recovery")
+		log.Println("drain deadline exceeded; unfinished claims recover after lease expiry")
 		select {
 		case <-done:
 		case <-time.After(2 * time.Second):

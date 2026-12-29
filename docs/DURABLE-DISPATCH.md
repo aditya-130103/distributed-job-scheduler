@@ -1,6 +1,6 @@
 # Durable dispatch: validation, rollout, and operating limits
 
-Migration 000003 adds job_outbox and jobs.execution_token. Migration 000004 adds delivery receipts and inspection ownership/scheduling. See [architecture](ARCHITECTURE.md) for transaction boundaries and [TODO](../TODO.md) for remaining work.
+Migration 000003 adds job_outbox and jobs.execution_token. Migration 000004 adds delivery inspection; 000005 adds execution leases and their recovery index. See [architecture](ARCHITECTURE.md) and [worker recovery](WORKER-RECOVERY-DESIGN.md).
 
 The [Redis recovery design](REDIS-RECOVERY-DESIGN.md) explains the implemented inspection loop, fair scheduling, conditional repair, compatibility, and tradeoffs.
 
@@ -35,6 +35,8 @@ Coverage includes:
 - Published entry/stream loss, healthy backlog beyond the inspection batch, recent/abandoned/untracked deliveries, unknown Redis state, legacy receipt bootstrap, and reused message IDs.
 - Ineligible-state exclusions, stale inspections after claim/cancellation/new publication, concurrent reservations, and expired-inspector fencing.
 - Runtime worker/notifier recovery after stream/group deletion without restarting the consumer; notifier coverage is consumption recovery, not callback durability.
+- Execution-lease renewal/expiry, rejection after lock waiting, completion versus recovery arbitration, bounded concurrent recovery, atomic retry/DLQ insertion, and Redis-down publication of recovered attempts.
+- Local cancellation after renewal uncertainty, task-deadline caps, metadata migration/rollback, and stable HTTP idempotency keys across retries.
 
 A previous local smoke test on 2026-12-29 verified acceptance with Redis absent and publication after API restart and Redis restoration, including dispatcher claim expiry. The new data-loss experiment below verifies recovery after confirmed publication. Both are additional process checks, outside make integration. Kubernetes rollout/load behavior has not been validated.
 
@@ -56,12 +58,23 @@ For a simpler stream-loss check, pause/disconnect the worker as above, wait for 
 
 ## Upgrade from the old snapshot-based worker
 
-1. Back up PostgreSQL and inspect existing pending work. Pause submissions and let old workers finish active executions before stopping the old API/workers. Old workers did not implement safe claims or reliable shutdown; do not assume an old running job is safe to replay.
-2. Build the updated API, worker, notifier, and migration images. Apply migrations through 000004 before starting new application binaries. Reapplying all migrations is safe: ErrNoChange is treated as success.
-3. Start the updated API and workers together. The new publisher sends identifiers, which old workers cannot execute correctly. Do not perform a mixed old/new rolling deployment for this protocol change.
-4. Observe outbox backlog, recovery metrics, and job transitions. New workers understand legacy retry_count snapshots but load PostgreSQL payloads. Published current pending attempts without a receipt receive a guarded bootstrap replay after grace; existing duplicates are subject to normal claims. Jobs without a matching outbox event are not backfilled automatically. Running jobs and terminal/malformed PEL remnants are outside this recovery mechanism.
+For a deployment already using the outbox, follow the coordinated lease upgrade below as well. Older workers must finish or stop before automatic lease recovery is enabled.
 
-For an existing 000003 deployment, apply the additive 000004 migration first, then update API/worker/notifier binaries. The message envelope is unchanged. Upgrade all publishers to establish receipts; mixed older publishers may leave NULL receipts that require bootstrap replay. Before rolling back 000004, stop all API binaries that reference its columns. The index is created normally, so plan a migration window for a large active jobs table rather than assuming an online index build.
+1. Back up PostgreSQL and inspect existing pending work. Pause submissions and let old workers finish active executions before stopping the old API/workers. Old workers did not implement safe claims or reliable shutdown; do not assume an old running job is safe to replay.
+2. Build the updated API, worker, notifier, and migration images. Apply migrations through 000005 before starting new application binaries. Reapplying all migrations is safe: ErrNoChange is treated as success.
+3. Start the updated API and workers together. The new publisher sends identifiers, which old workers cannot execute correctly. Do not perform a mixed old/new rolling deployment for this protocol change.
+4. Observe outbox backlog, recovery metrics, and job transitions. New workers understand legacy retry_count snapshots but load PostgreSQL payloads. Published current pending attempts without a receipt receive a guarded bootstrap replay after grace. Jobs without a matching outbox event are not backfilled automatically. Running jobs with valid lease metadata have execution recovery; legacy unleased running rows and terminal/malformed PEL remnants require separate handling.
+
+Migration 000004 is additive to 000003 and leaves the message envelope unchanged. Upgrade all publishers to establish receipts; older publishers may leave NULL receipts that require bootstrap replay. The current binaries also require 000005 and the coordinated worker upgrade below. Before rolling back receipt metadata, stop all binaries that reference it. Indexes are created normally, so plan a migration window for a large active jobs table rather than assuming online index builds.
+
+For the 000005 lease upgrade, drain/stop older workers, apply the migration, then start the updated API/workers. Mixed workers with and without lease checks are unsupported. Existing running rows get NULL lease metadata and are not automatically retried. Inspect these before deciding how to resolve them:
+
+```sql
+SELECT id,retry_count,execution_token,updated_at
+FROM jobs WHERE status='running' AND lease_expires_at IS NULL;
+```
+
+Do not invent expiry times for these rows or reset them just because they are old; their external outcome may be unknown. Stop lease-aware API/workers and resolve active executions before a database downgrade.
 
 For a stopped development Compose stack, the build/migration commands are:
 
@@ -88,6 +101,9 @@ These commands are not a backup or an automatic reconciliation procedure. Existi
 | RECONCILE_INTERVAL_SECONDS | 10 | Delay after a recovery pass plus 0–20% jitter; range 1–300 |
 | RECONCILE_BATCH_SIZE | 64 | Maximum inspection candidates per pass; range 1–256 |
 | Inspection reservation / pass deadline | 30 / 10 seconds | Expiry for interrupted inspectors / maximum pass duration |
+| WORKER_LEASE_SECONDS | 30 | Range 6–300; each execution renews at one third of this interval |
+| EXECUTION_RECOVERY_INTERVAL_SECONDS | 5 | Range 1–300, plus jitter; API checks expired running leases |
+| EXECUTION_RECOVERY_BATCH_SIZE | 32 | Range 1–256; expired executions per five-second recovery pass |
 
 Publication batch/lease settings remain code constants. Recovery settings are parsed at startup, validated, and passed through both Compose definitions. The API requires PostgreSQL at startup; Redis outages affect dispatch/inspection rather than acceptance. Worker/notifier startup requires Redis; running consumers recreate missing groups at 0 and retry reads with backoff.
 
@@ -113,6 +129,23 @@ The KEDA Redis Streams trigger uses consumer-group lag (lagCount) instead of pen
 
 ## What still needs manual investigation
 
-Running jobs left by a dead worker or failed outcome write remain visible; the worker-lease milestone will automate recovery. Before resetting one, determine whether its external side effect happened. Current pending attempts with matching outbox events now have delivery recovery. Missing outbox obligations, lost callbacks, and safe cleanup of old stream/PEL history still require separate policies.
+Leased running jobs left by a dead worker or failed outcome write are recovered after expiry, subject to the execution retry budget. Unleased legacy running rows require manual investigation. Determine whether external effects happened before manually replaying them. Missing outbox obligations, lost callbacks, and cleanup of old stream/PEL history still require separate policies.
+
+## Manual worker crash and Redis outage experiment
+
+Use disposable stores, owned processes, and a local HTTP fixture that deduplicates Idempotency-Key. Apply all migrations. Configure WORKER_LEASE_SECONDS=6 and EXECUTION_RECOVERY_INTERVAL_SECONDS=1 for this experiment only.
+
+1. Start API and worker A. Submit an HTTP job with timeout_seconds=30 and max_retries=1. The target records the effect/key and holds its first response.
+2. Wait for running state and confirmed attempt-0 publication, then start worker B. Record process IDs and the current execution token/lease.
+3. Stop the disposable Redis with persistence disabled. Wait seven seconds: the job should still be running with a renewed database lease even though Redis is unavailable.
+4. Kill worker A with SIGKILL. Wait for pending attempt 1, cleared lease ownership, and a new unpublished outbox event. Its failed publication should record a retryable Redis error. Verify retry_count remains 1 through publication failures.
+5. Restart Redis. The same API publishes the retry and worker B restores its group and executes it. The target returns the prior result for the repeated key. Confirm completed attempt 1 and cleared lease metadata.
+6. Count both external invocations and effects: this test expects two calls, one logical effect because the receiver deduplicates. Record recovery timing without turning a local observation into an SLA.
+7. Repeat using SIGSTOP instead of SIGKILL. After worker B completes, resume A with SIGCONT and verify old ownership is rejected and the completed state remains unchanged.
+8. Stop only the owned processes and remove the disposable database.
+
+Recorded SIGKILL result on 2026-12-29: retry committed while Redis was down in 6.81 seconds; completed 9.22 seconds after worker death. The API and surviving worker stayed running, execution attempt changed 0 → 1, retry-event publication attempts reached 2, and the idempotent target recorded two invocations/one effect. These native-process checks supplement the integration suite; Kubernetes behavior and heavy-load capacity are not established by them.
+
+The SIGSTOP/SIGCONT variant also passed: retry committed after 7.12 seconds, completed state remained intact after the original worker resumed and detected lease loss, and the receiver recorded two invocations/one effect.
 
 This milestone does not provide tenant authentication, shell sandboxing, durable callback delivery, exactly-once external effects, or automatic recovery of all accepted work. It establishes atomic acceptance, retryable publication, and guarded execution transitions for the next changes to build on.

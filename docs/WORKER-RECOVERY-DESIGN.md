@@ -1,12 +1,12 @@
 # Worker execution leases and crash recovery
 
-Updated 2026-12-29. **Accepted design; implementation and validation follow this documentation commit.** This extends the existing transactional outbox and [pending-delivery recovery](REDIS-RECOVERY-DESIGN.md).
+Updated 2026-12-29. **Implemented with migration 000005 and validated against real PostgreSQL/Redis.** The design was published first in f03c737. This extends the existing transactional outbox and [pending-delivery recovery](REDIS-RECOVERY-DESIGN.md).
 
 ## Problem and ownership scope
 
-A worker can claim a job in PostgreSQL and crash before saving an outcome. The job remains running, so the pending-delivery reconciler correctly excludes it. A Redis message or idle time cannot establish whether a running execution is still healthy.
+A worker can claim a job in PostgreSQL and crash before saving an outcome. Without an execution lease, it remains running indefinitely; the pending-delivery reconciler correctly excludes it. A Redis message or idle time cannot establish whether a running execution is still healthy.
 
-Ownership will be a **per-execution lease**, not global leader election. All worker pods remain active. Each execution has an owner token and an expiry; a worker with several execution slots renews each active execution separately.
+Ownership is a **per-execution lease**, not global leader election. All worker pods remain active. Each execution has an owner token and an expiry; a worker with several execution slots renews each active execution separately.
 
 | Failure | Responsible mechanism |
 |---|---|
@@ -18,7 +18,7 @@ Ownership will be a **per-execution lease**, not global leader election. All wor
 
 ## Chosen protocol
 
-Migration 000005 will add worker_id, lease_expires_at, and execution_deadline to jobs, plus an index for expired running leases. The existing execution_token fences ownership. No new service or queue is required.
+Migration [000005](../backend/db/migrations/000005_add_execution_leases.up.sql) adds worker_id, lease_expires_at, and execution_deadline to jobs, a constraint on lease metadata, and an index for expired running leases. The existing execution_token fences ownership. No new service or queue is required. Read [leases.go](../backend/worker-service/leases.go), [jobs.go](../backend/worker-service/jobs.go), and [execution_recovery.go](../backend/api-service/execution_recovery.go) for the implementation.
 
 1. **Claim:** the pending-to-running transition records a unique execution token, a worker identity unique to the process, a lease expiry, and a task deadline using PostgreSQL time.
 2. **Execute and renew:** renew only while the same token/attempt owns a running, unexpired execution. Renewal cannot revive an expired lease. Extensions are capped at the stored task deadline plus a five-second outcome-commit allowance.
@@ -78,7 +78,7 @@ Both retry state and its publication obligation commit, or neither does. If the 
 |---|---|---|
 | WORKER_LEASE_SECONDS | 30; range 6–300 | Bounded crash detection; shorter values permit isolated tests |
 | Heartbeat interval | One third of the lease, normally 10 seconds | Allows multiple renewal opportunities |
-| Local ownership safety margin | One tenth of lease duration | Stop conservatively before database expiry |
+| Local ownership safety margin | One tenth of the smaller of configured duration and reported remaining lease | Stop conservatively; a long lease setting must still permit short tasks |
 | Renewal query timeout | At most 2 seconds and remaining local ownership time | Bound dependency stalls |
 | Outcome allowance | 5 seconds beyond stored task deadline | Permit timeout/failure outcome persistence; prevent indefinite renewal |
 | EXECUTION_RECOVERY_INTERVAL_SECONDS | 5; range 1–300; 0–20% jitter | Bound polling and replica synchronization |
@@ -89,13 +89,13 @@ These are starting settings, not measured production optima. Healthy active work
 
 ## Limits and rollout
 
-Lease expiry revokes database ownership; it does not prove the old process or its external action stopped. HTTP actions may succeed before the worker crashes or loses its commit. HTTP tasks will send a stable Idempotency-Key equal to job_id across execution retries; receivers must actually implement deduplication for that key. Multiple invocations can still happen, and arbitrary shell side effects remain the application's responsibility.
+Lease expiry revokes database ownership; it does not prove the old process or its external action stopped. HTTP actions may succeed before the worker crashes or loses its commit. HTTP tasks send a stable Idempotency-Key equal to job_id across execution retries; receivers must actually implement deduplication for that key. Multiple invocations can still happen, and arbitrary shell side effects remain the application's responsibility.
 
 Do not reclaim running work from Redis PEL idle time alone. Execution recovery works from PostgreSQL even if the old stream entry was deleted or acknowledged. General cleanup of old PEL entries/tombstones remains a separate retention task; correctness does not depend on cleanup succeeding.
 
 Upgrade with a coordinated worker rollout: drain/stop old workers, apply 000005, and start updated workers and API. Old workers can write outcomes without lease checks, so mixed old/new execution protocols are unsupported. Existing running rows with NULL lease metadata are **not automatically replayed or given invented expiry times**; inspect their side effects and resolve them manually. Never migrate an active execution into automatic recovery merely because its age is high. Roll back only after stopping the lease-aware processes and resolving active work.
 
-## Required validation
+## Validation coverage
 
 - Worker crash after claim eventually creates a retry and outbox event atomically.
 - Redis outage during recovery leaves that event unpublished and later deliverable.
@@ -108,4 +108,14 @@ Upgrade with a coordinated worker rollout: drain/stop old workers, apply 000005,
 - Normal shutdown drains with heartbeats; forced cancellation leaves recoverable ownership when no outcome can commit.
 - HTTP retry invocations carry the same idempotency key; a counting receiver separates invocations from deduplicated effects.
 
-Report automated integration/race/vet results and a process-level worker-crash-plus-Redis-outage experiment before marking this implemented. Persisted attempt history, callback durability, general PEL cleanup, and production throughput remain separate work.
+All four backend modules passed integration tests with the race detector and go vet. The suite includes a row-lock wait that crosses lease expiry without changing the row version: renewal and completion must reject the expired owner after the wait. An additional completion/recovery arbitration test verifies exactly one durable outcome, with no partial retry/outbox transition.
+
+The process experiment kept an HTTP task active for seven seconds with Redis down and a six-second worker lease; database heartbeats preserved its ownership. After SIGKILL, the API committed pending attempt 1 and its unpublished outbox event in 6.81 seconds while Redis was still down. It completed after Redis returned, 9.22 seconds after worker death, using the same API and surviving worker processes. Two HTTP invocations carried the same key and the fixture applied one deduplicated effect. These are local test observations with short settings, not production recovery targets or exactly-once guarantees.
+
+A second experiment used SIGSTOP/SIGCONT: recovery committed the retry while Redis was down, another worker completed it after Redis returned, and the resumed original worker logged execution.lease_lost without changing the completed state. The receiver again recorded two calls and one deduplicated effect.
+
+See [the repeatable procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment). Persisted attempt history, callback durability, general PEL cleanup, and production throughput remain separate work.
+
+## Support signals
+
+Worker metrics: execution_lease_renewals_total, execution_lease_renewal_failures_total, execution_lease_losses_total. API metric: execution_recoveries_total with bounded pending/failed status labels. execution.lease_renewed is DEBUG; execution.lease_renewal_failed and execution.lease_lost identify ownership uncertainty. execution.recovered is logged only after the recovery statement completes successfully and includes the old worker/token, resulting attempt/status, new event ID, and outbox_committed=true. No per-job metric labels or payload logs are added.

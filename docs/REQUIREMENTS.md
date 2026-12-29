@@ -18,27 +18,29 @@ Build a durable background-job service for Go applications: accept work asynchro
 - [x] Add race-enabled PostgreSQL/Redis integration tests and a required-fixture CI target.
 - [x] Persist delivery receipts; inspect current pending attempts fairly and repair missing/abandoned deliveries without consuming execution retries.
 - [x] Fence stale inspectors and restore worker/notifier consumer groups at runtime; test stream/group loss and healthy backlog.
+- [x] Claim per-execution leases, renew ownership, reject expired outcomes, and recover interrupted attempts through the outbox during Redis outages.
+- [x] Bound execution recovery by retry budget; test crash/pause/resume and send stable HTTP idempotency keys for receiver deduplication.
 
 ## Current service contracts
 
 | Component | Behavior |
 |---|---|
-| API | Submit/list/read/edit/cancel jobs; transactional submission; embedded dispatcher and delivery-recovery loop |
+| API | Submit/list/read/edit/cancel jobs; transactional submission; embedded dispatcher, pending-delivery inspection, and expired-execution recovery |
 | Worker | Read Redis identifiers, claim current PostgreSQL attempt, execute noop/HTTP GET/shell, commit outcome before acknowledgement |
 | Retry/DLQ | Immediate job retries published through outbox; exhausted failures create jobs:dlq events |
 | Notifier | Failure-only callbacks with a limited in-memory retry loop; durable notification recovery remains incomplete |
 | Dashboard | Submission, job views, cancellation, periodic HTTP polling |
 | Deployment | Compose, Kubernetes manifests, KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
 
-Workers do not poll PostgreSQL for unfinished jobs. The dispatcher polls unpublished outbox events; the recovery loop checks published current pending attempts against Redis. Recovery of already-running jobs and lost callbacks remains unimplemented.
+Workers receive Redis identifiers and claim/renew specific PostgreSQL executions. The API dispatcher polls unpublished events, delivery inspection checks published pending attempts, and execution recovery retries or fails expired running leases. Lost callbacks and legacy running rows without leases remain outside automatic recovery.
 
 ## Next reliability requirements
 
-The next accepted implementation is [worker execution leases and crash recovery](WORKER-RECOVERY-DESIGN.md). Every worker remains active; leases are per execution. An expired running execution consumes one retry when budget remains. Recovery must atomically clear old ownership, move to the next pending attempt, and insert its outbox event. If Redis is down, this transaction still commits in PostgreSQL; the existing dispatcher retries publication without consuming additional execution retries. Without retry budget, commit failure and a DLQ event instead. Expired owners must not renew or overwrite outcomes. Legacy running rows without leases require manual investigation. This requirement is documented first; implementation/tests follow in a separate commit.
+[Worker execution leases and crash recovery](WORKER-RECOVERY-DESIGN.md) are implemented following the documentation-first design. Every worker remains active; leases are per execution. An expired running execution consumes one retry when budget remains. Recovery atomically clears old ownership, moves to the next pending attempt, and inserts its outbox event. If Redis is down, this transaction still commits in PostgreSQL; the dispatcher retries publication without consuming additional execution retries. Without retry budget, recovery commits failure and a DLQ event. Expired owners cannot renew or overwrite outcomes. Legacy running rows without leases require manual investigation.
 
 - Keep PostgreSQL as the authoritative job store and Redis Streams as the execution delivery path. The [architecture comparison](ARCHITECTURE.md) records the tradeoffs; a PostgreSQL-only queue remains a benchmark alternative, not the selected next implementation.
 - Benchmark the implemented [delivery-aware reconciliation](REDIS-RECOVERY-DESIGN.md). Old published/pending work is an inspection candidate, not proof of loss. Validate inspection cost, recovery latency, and query plans against realistic backlog.
-- Worker leases/heartbeats and fenced running-job recovery; general PEL/history cleanup beyond best-effort abandoned pre-claim cleanup.
+- General PEL/history cleanup beyond best-effort abandoned pre-claim cleanup; measure heartbeat/recovery cost and validate Kubernetes worker disruption.
 - Durable delayed job retries with jitter, explicit retryability policy, attempt history, and controlled manual replay. Publication backoff already exists; job retry backoff is a separate feature.
 - Bounded notifier concurrency and persisted completion/failure deliveries with signatures, stable event IDs, and receiver deduplication guidance.
 - Persistent data stores, tested restore, safe stream/outbox retention, readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
@@ -61,11 +63,11 @@ Current request example:
 }
 ```
 
-The HTTP task performs GET and treats non-2xx as failure. Deadlines are enforced; timeout 0 on creation selects the 30-second default. Creation still treats max_retries=0 as the default of three; distinguishing omitted versus explicit zero remains a follow-up API change. Callbacks are only for exhausted failures. Method/headers/body support and success callbacks must not be inferred from this example.
+The HTTP task performs GET, sends Idempotency-Key=job_id across retries, and treats non-2xx as failure. The receiver must implement deduplication to avoid repeated effects. Deadlines are enforced; timeout 0 on creation selects the 30-second default. Creation still treats max_retries=0 as the default of three; distinguishing omitted versus explicit zero remains a follow-up API change. Callbacks are only for exhausted failures. Configurable method/headers/body support and success callbacks must not be inferred from this example.
 
 ## Deferred scope
 
-Recovery uses stored receipts, a fenced inspection reservation, bounded batches, and group restoration at 0. Initial grace/batch settings are configurable and need measurement. Age-only redelivery remains a documented alternative; automatic running-job recovery and production-scale performance are not established.
+Pending-delivery recovery uses stored receipts, fenced inspection, bounded batches, and group restoration at 0. Running-execution recovery uses persisted leases and atomic retry/DLQ events. Initial settings need workload measurements. Legacy unleased executions, callback durability, and production-scale performance remain unresolved.
 
 Delayed scheduling and cron follow reliable queue recovery. Priorities/fairness, dependencies, SSE, and a scheduler process should follow concrete demand. Workflow replay, signals, and a Temporal-style SDK are outside the initial project scope.
 

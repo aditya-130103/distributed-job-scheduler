@@ -360,7 +360,7 @@ func TestWorkerSlotsAreBoundedAndDrain(t *testing.T) {
 	fetchCtx, stopFetch := context.WithCancel(ctx)
 	defer stopFetch()
 	done := make(chan struct{})
-	go func() { defer close(done); consumeJobs(fetchCtx, ctx, "bounded-worker", 2) }()
+	go func() { defer close(done); consumeJobs(fetchCtx, ctx, "bounded-worker", 2, leaseConfig{}) }()
 	for i := 0; i < 2; i++ {
 		select {
 		case <-started:

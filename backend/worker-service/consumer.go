@@ -18,6 +18,7 @@ type jobRunner struct {
 	redis    *redis.Client
 	execute  func(context.Context, Job) error
 	consumer string
+	lease    leaseConfig
 }
 
 func ensureConsumerGroup(ctx context.Context) error {
@@ -73,21 +74,32 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 		return err
 	}
 	if job != nil {
+		if !time.Now().Before(job.LeaseUntil) {
+			return errExecutionLeaseLost
+		}
+		ownedCtx, stopGuard := runner.guardLease(ctx, *job)
+		defer stopGuard()
 		started := time.Now()
 		logger = logger.With("job_type", job.Type, "execution_token", job.ExecutionToken)
 		logger.Info("job.started", "timeout_seconds", job.TimeoutSeconds, "max_retries", job.MaxRetries,
 			"job_age_ms", time.Since(job.CreatedAt).Milliseconds())
-		execErr := runner.execute(ctx, *job)
+		taskCtx, stopTask := context.WithDeadline(ownedCtx, job.TaskUntil)
+		execErr := runner.execute(taskCtx, *job)
+		stopTask()
+		if ownedCtx.Err() != nil {
+			return context.Cause(ownedCtx)
+		}
 		duration := time.Since(started)
 		if execErr != nil {
 			logger.Warn("job.execution_failed", "duration_ms", duration.Milliseconds(), "error", logError(execErr))
 		}
-		finishCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+		finishCtx, stop := context.WithTimeout(ownedCtx, 5*time.Second)
 		err = runner.finishJob(finishCtx, *job, execErr)
 		stop()
+		stopGuard()
 		if err != nil {
 			logger.Error("job.outcome_commit_failed", "error", logError(err), "acknowledged", false,
-				"execution_succeeded", execErr == nil, "recovery", "manual_investigation_required")
+				"execution_succeeded", execErr == nil, "recovery", "execution_lease_expiry")
 			return err
 		} // Do not acknowledge an uncommitted outcome.
 		jobDurationSeconds.WithLabelValues(job.Type).Observe(time.Since(started).Seconds())
@@ -118,8 +130,8 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 
 // Each slot reads only when its previous execution has finished. A read uses a
 // finite block so shutdown can stop admission while active slots drain.
-func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurrency int) {
-	runner := &jobRunner{db: db, redis: redisClient, execute: executeJob, consumer: consumerName}
+func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurrency int, lease leaseConfig) {
+	runner := &jobRunner{db: db, redis: redisClient, execute: executeJob, consumer: consumerName, lease: lease}
 	var slots sync.WaitGroup
 	for i := 0; i < concurrency; i++ {
 		slots.Add(1)

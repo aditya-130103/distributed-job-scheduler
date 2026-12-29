@@ -87,11 +87,11 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
 |---|---|
 | [Architecture and decisions](docs/ARCHITECTURE.md) | Why PostgreSQL plus Redis, atomic two-table submission, dispatcher/worker responsibilities, batch tradeoffs, and implemented limits |
 | [Redis recovery design](docs/REDIS-RECOVERY-DESIGN.md) | Implemented delivery inspection/repair, backlog handling, metadata, races, alternatives, and test evidence |
-| [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Accepted next design: execution leases, heartbeats, retry/outbox transactions during Redis outages, and stale-worker fencing |
+| [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
 | [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
 | [Requirements](docs/REQUIREMENTS.md) and [TODO](TODO.md) | What is delivered and what is still planned |
 
-Delivery recovery is implemented for current pending attempts with matching outbox events. Running-job leases remain future work. Discuss behavioral changes and validation before implementation, and keep docs aligned with tested behavior.
+Delivery recovery handles current pending attempts with matching outbox events. Execution leases recover interrupted running attempts within their retry budget. Discuss behavioral changes and validation before implementation, and keep docs aligned with tested behavior.
 
 ```mermaid
 flowchart LR
@@ -116,10 +116,11 @@ flowchart LR
 5. The notifier consumes jobs:dlq and attempts failure callbacks. Success callbacks and durable notification recovery remain future work.
 6. KEDA configuration targets unread consumer-group lag, which is compatible with workers fetching only when execution slots are free.
 7. The recovery loop inspects older current pending attempts using stored Redis receipts. It leaves healthy backlog queued and rearms missing/abandoned deliveries after rechecking durable state. Running consumers restore missing groups at 0.
+8. Workers renew per-execution PostgreSQL leases. A separate API loop recovers expired running executions by committing the next pending attempt and outbox event, or a terminal failure/DLQ event when retries are exhausted. Redis publication failures do not consume execution retries.
 
-The outbox provides retryable publication and delivery recovery for unstarted attempts while PostgreSQL remains intact. External effects are not exactly-once. Recovery of abandoned running jobs and reliable callbacks remains pending. Dispatcher claims expire after 60 seconds; delivery inspection has separate grace/batch settings, so recovery is not instantaneous.
+The outbox preserves publication obligations for new work, execution retries, and recovered worker leases while PostgreSQL remains intact. External effects are not exactly-once; HTTP receivers must honor the stable Idempotency-Key to deduplicate retries. Durable callbacks and recovery of legacy running rows without leases remain pending. Dispatch, delivery inspection, and execution recovery have separate timing controls.
 
-See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Apply migrations through 000004 before running the updated API; upgrading from the old snapshot worker still requires coordinated API/worker deployment.
+See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000005 before starting the updated API/workers; mixed lease-aware and older workers are unsupported.
 
 ### Services
 
@@ -431,7 +432,7 @@ Editable fields are `payload`, `max_retries`, `timeout_seconds`, and `callback_u
 
 ## Database Schema
 
-The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and `job_outbox`; 000004 adds delivery receipts and inspection scheduling/ownership. See [architecture](docs/ARCHITECTURE.md).
+The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and `job_outbox`; 000004 adds delivery inspection; 000005 adds worker identity, lease expiry, and execution deadlines. See [architecture](docs/ARCHITECTURE.md).
 
 ```sql
 CREATE TABLE jobs (
@@ -470,6 +471,10 @@ Each Go service exposes `/metrics` (Prometheus format).
 | `outbox_oldest_pending_seconds` | api-service | Age of oldest unpublished event |
 | `delivery_inspections_total` | api-service | Bounded inspection outcomes, including unknown and stale observations |
 | `delivery_repairs_total` | api-service | Committed same-attempt redelivery repairs by reason |
+| `execution_recoveries_total` | api-service | Expired executions recovered to pending or failed |
+| `execution_lease_renewals_total` | worker-service | Confirmed execution lease renewals |
+| `execution_lease_renewal_failures_total` | worker-service | Failed or uncertain renewals |
+| `execution_lease_losses_total` | worker-service | Local executions cancelled after ownership loss/uncertainty |
 | `jobs_processed_total` | worker-service | Counter by job type |
 | `jobs_failed_total` | worker-service | Counter by job type |
 | `job_duration_seconds` | worker-service | Histogram by job type |
@@ -591,6 +596,7 @@ distributed-job-scheduler/
 │   │   ├── submission.go   # Job + outbox transaction
 │   │   ├── outbox.go       # Retryable, fenced publication
 │   │   ├── recovery.go     # Delivery inspection, reservations, conditional repair
+│   │   ├── execution_recovery.go # Expired running leases and atomic retry/DLQ events
 │   │   ├── models.go       # Job struct
 │   │   ├── db.go           # PostgreSQL connection
 │   │   ├── redis.go        # Redis connection
@@ -601,6 +607,7 @@ distributed-job-scheduler/
 │   │   ├── consumer.go     # Bounded XREADGROUP slots and acknowledgement
 │   │   ├── jobs.go         # Atomic claims and outcome/outbox transactions
 │   │   ├── executor.go     # Task execution with deadlines
+│   │   ├── leases.go       # Heartbeat renewal and local ownership deadlines
 │   │   ├── db.go
 │   │   ├── redis.go
 │   │   ├── metrics.go
@@ -620,7 +627,9 @@ distributed-job-scheduler/
 │   │   │   ├── 000003_add_job_outbox.up.sql
 │   │   │   ├── 000003_add_job_outbox.down.sql
 │   │   │   ├── 000004_add_delivery_inspection.up.sql
-│   │   │   └── 000004_add_delivery_inspection.down.sql
+│   │   │   ├── 000004_add_delivery_inspection.down.sql
+│   │   │   ├── 000005_add_execution_leases.up.sql
+│   │   │   └── 000005_add_execution_leases.down.sql
 │   │   └── Dockerfile
 │   └── docker-compose.yaml # Local dev (no k8s)
 ├── frontend/

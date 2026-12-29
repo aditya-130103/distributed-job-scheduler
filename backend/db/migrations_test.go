@@ -118,7 +118,33 @@ func TestOutboxMigration(t *testing.T) {
 			t.Errorf("rollback left %d rows in %s", count, table)
 		}
 	}
+	// Lease metadata is additive. Existing rows are not assigned guessed expiry.
+	var unleased bool
+	if err := conn.QueryRowContext(ctx, "SELECT lease_expires_at IS NULL AND worker_id IS NULL AND execution_deadline IS NULL FROM jobs WHERE id=$1", jobID).Scan(&unleased); err != nil || !unleased {
+		t.Fatalf("legacy lease: %v %v", unleased, err)
+	}
+	if _, err := conn.ExecContext(ctx, "UPDATE jobs SET lease_expires_at=now() WHERE id=$1", jobID); err == nil {
+		t.Fatal("partial lease metadata accepted")
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE jobs SET status='running',execution_token=gen_random_uuid(),worker_id='migration-worker',
+		lease_expires_at=now()+interval '30 seconds',execution_deadline=now()+interval '1 minute' WHERE id=$1`, jobID); err != nil {
+		t.Fatal(err)
+	}
 	if err := migration.Steps(-1); err != nil {
+		t.Fatalf("execution lease rollback: %v", err)
+	}
+	var leaseColumns int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema=$1 AND table_name='jobs'
+		AND column_name IN ('worker_id','lease_expires_at','execution_deadline')`, schema).Scan(&leaseColumns); err != nil || leaseColumns != 0 {
+		t.Fatalf("lease columns survived rollback: %d %v", leaseColumns, err)
+	}
+	if err := applyMigrations(migration); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRowContext(ctx, "SELECT status='running' AND lease_expires_at IS NULL FROM jobs WHERE id=$1", jobID).Scan(&unleased); err != nil || !unleased {
+		t.Fatalf("legacy running row replayed: %v %v", unleased, err)
+	}
+	if err := migration.Steps(-2); err != nil {
 		t.Fatalf("delivery inspection rollback: %v", err)
 	}
 	var receiptColumns int
@@ -134,7 +160,7 @@ func TestOutboxMigration(t *testing.T) {
 		FROM job_outbox WHERE job_id=$1 AND attempt=0`, jobID).Scan(&legacy, &due); err != nil || !legacy || !due {
 		t.Fatalf("legacy publication migration: %v %v %v", legacy, due, err)
 	}
-	if err := migration.Steps(-2); err != nil {
+	if err := migration.Steps(-3); err != nil {
 		t.Fatalf("outbox rollback: %v", err)
 	}
 	if err := applyMigrations(migration); err != nil {

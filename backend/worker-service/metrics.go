@@ -35,6 +35,7 @@ var jobDurationSeconds = prometheus.NewHistogramVec(
 )
 
 func initMetrics() {
+	prometheus.MustRegister(executionLeaseRenewals, executionLeaseRenewalFailures, executionLeaseLosses)
 	prometheus.MustRegister(jobsProcessedTotal)
 	prometheus.MustRegister(jobsFailedTotal)
 	prometheus.MustRegister(jobDurationSeconds)
@@ -52,3 +53,7 @@ func initMetrics() {
 		}
 	}()
 }
+
+var executionLeaseRenewals = prometheus.NewCounter(prometheus.CounterOpts{Name: "execution_lease_renewals_total", Help: "Confirmed execution lease renewals."})
+var executionLeaseRenewalFailures = prometheus.NewCounter(prometheus.CounterOpts{Name: "execution_lease_renewal_failures_total", Help: "Failed or uncertain execution lease renewals."})
+var executionLeaseLosses = prometheus.NewCounter(prometheus.CounterOpts{Name: "execution_lease_losses_total", Help: "Executions cancelled because lease ownership could not be maintained."})

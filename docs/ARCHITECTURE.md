@@ -1,6 +1,6 @@
 # Architecture and job delivery
 
-Updated 2026-12-29. Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004. Recovery of abandoned running executions remains future work.
+Updated 2026-12-29. Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004; execution leases and interrupted-worker recovery use 000005.
 
 ## How to revise this design
 
@@ -13,7 +13,7 @@ Read this document for what the system currently does and why. Then read the [Re
 | Worker capacity limits, deadlines, shutdown draining | Implemented | Integration tests; draining is bounded, not automatic crash recovery |
 | Structured lifecycle logging | Implemented for API, worker, and notifier | Correlated stdout events, request IDs, and support triage guide |
 | Delivery-aware Redis reconciliation and consumer-group restoration | Implemented, migration 000004 | Real PostgreSQL/Redis tests, race/vet checks, and process-level Redis-loss experiment |
-| Worker leases/heartbeats and recovery of running work | Future milestone | Requires an explicit ownership and side-effect policy |
+| Worker leases/heartbeats and recovery of running work | Implemented for leased executions, migration 000005 | Integration/race tests and actual worker crash/pause during Redis outage; receiver deduplication remains necessary |
 | Heavy-load capacity and live Kubernetes scaling | Not established | Agree on workload and performance targets, then benchmark |
 
 For behavioral or architectural changes, discuss the problem, options, proposed choice, tradeoffs, and validation first. A design question is not an instruction to edit runtime code. Keep documentation current when the design is agreed, and implement when implementation is requested. Record proposals as proposals rather than presenting them as working guarantees.
@@ -166,7 +166,7 @@ UNIQUE(job_id, attempt, topic) prevents duplicate outbox obligations for the sam
 
 `retry_count` is the attempt generation: initial execution is 0; each scheduled retry increments it. Old-generation, already-running, cancelled, and terminal deliveries are acknowledged without execution. Missing jobs, malformed messages, future attempts, or database errors remain pending and are logged; automated quarantine/reclamation is not implemented yet.
 
-Completion is conditional on the same job ID, attempt, running status, and execution token:
+Claims also persist worker identity, lease expiry, and execution deadline. [Heartbeats](../backend/worker-service/leases.go) renew current unexpired ownership and cancel local work on loss/uncertainty. Completion locks the job and checks the same job ID, attempt, running status, execution token, and unexpired lease:
 
 | Outcome | Atomic PostgreSQL transaction |
 |---|---|
@@ -178,14 +178,16 @@ The worker acknowledges the original Redis delivery only after this transaction 
 
 PUT edits are restricted to payload/settings before the first execution. Status and retry_count cannot be changed through PUT. Cancellation is a conditional pending-to-cancelled update, so cancellation and claiming have one winner. Conflicting mutations return 409.
 
+The [execution reaper](../backend/api-service/execution_recovery.go) runs independently of pending-delivery inspection. It locks expired running leases in bounded batches and atomically commits the next pending attempt plus an outbox event, or exhausted failure plus a DLQ event. It uses no Redis calls, so retries remain durable during Redis outages. This consumes an execution retry; restoring a lost pending delivery does not. See [the full protocol and failure diagram](WORKER-RECOVERY-DESIGN.md).
+
 ## Capacity, deadlines, and shutdown
 
 - `WORKER_CONCURRENCY` defaults to 8 and accepts 1–128. Each slot executes one job before fetching again; there is no unbounded goroutine per message.
 - Reads use `COUNT 1` and a one-second blocking timeout. The timeout permits shutdown checks; it is not a job deadline.
 - Job deadlines are enforced for HTTP requests and the direct shell subprocess. The default is 30 seconds; accepted timeout settings are capped at 3600 seconds. Shell execution remains trusted-only, with no application sandbox or complete descendant-process isolation.
 - HTTP jobs use GET, require a final 2xx status, and discard at most 1 MiB of response data instead of logging the response body.
-- SIGTERM stops new reads and gives active work 20 seconds to drain, then cancels and allows a short final wait. Forced termination can leave running claims that need the next recovery milestone.
-- The API drains HTTP requests, cancels its dispatcher and recovery loop, and waits for both before closing clients. `HTTP_ADDR` overrides its default `:3001` listener.
+- SIGTERM stops new reads and gives active work 20 seconds to drain while heartbeats continue, then cancels and allows a short final wait. Uncommitted leased executions become recoverable after expiry.
+- The API drains HTTP requests, cancels its dispatcher, delivery inspector, and execution reaper, and waits for all three before closing clients. `HTTP_ADDR` overrides its default `:3001` listener.
 
 ## PostgreSQL state versus Redis tracking
 
@@ -205,7 +207,8 @@ PUT edits are restricted to payload/settings before the first execution. Status 
 | Redis message ID | A stream entry returned by XADD; duplicates can have different message IDs |
 | publish_attempts | Publication attempts, independent of the execution retry budget |
 | claim_token | Dispatcher publication ownership |
-| execution_token | Worker execution ownership; it is not yet a heartbeat lease |
+| execution_token | Fences worker renewal and outcome writes for one claimed execution |
+| worker_id / lease_expires_at / execution_deadline | Process identity, renewable ownership expiry, and task deadline limiting renewal |
 | redis_message_id | Latest confirmed Redis receipt stored on the outbox event |
 | inspection_token / next_check_at | Fenced recovery reservation and fair next-check schedule |
 
@@ -221,7 +224,7 @@ This provides at-least-once publication and conditional execution ownership, not
 
 The following are not solved by this milestone:
 
-- A worker dying after claiming a job, or a failed outcome write leaving it running: needs leases/heartbeats, fenced recovery, and a pending-entry reclaimer. The execution token is a foundation, not a complete lease protocol.
+- Legacy running rows without lease metadata: require manual investigation. General PEL cleanup and durable attempt history remain separate from execution recovery.
 - Recovery of already-published DLQ callbacks after Redis loss remains unimplemented. Current pending execution deliveries are covered by the reconciler; running/terminal jobs are deliberately excluded.
 - A database crash without durable storage/backups: an outbox cannot replace persistent volumes and restore testing.
 - Reliable webhook recovery: the notifier still attempts failure callbacks in memory and acknowledges after its retry loop, including exhausted delivery failure. Success callbacks, signed event IDs, and delivery persistence remain planned.
@@ -234,10 +237,10 @@ KEDA now targets unread consumer-group lag with Redis 7's lagCount metric. Pendi
 | Situation | Current behavior | Remaining boundary |
 |---|---|---|
 | Redis temporarily unavailable; data retained | Publication backs off and workers retry reads | Operational alerting and capacity validation |
-| Restart retains stream and consumer group | Unread entries stay queued; abandoned pre-claim deliveries are repaired | Running executions still need leases |
+| Restart retains stream and consumer group | Unread entries stay queued; abandoned pre-claim deliveries are repaired | General PEL/history cleanup remains deferred |
 | Message disappears before publication is recorded | Unpublished event remains retryable | Existing dispatcher handles it after backoff/claim expiry |
 | Message disappears after published_at is set, job still pending | Reconciler inspects receipt, rechecks attempt, and rearms the same event | Recovery latency depends on grace, backlog, polling, and dependency health |
-| Worker has already claimed the job | Surviving worker may finish and save the outcome | A dead worker's running claim needs lease recovery |
+| Worker has already claimed the job | Surviving worker renews its database lease; expired ownership produces retry/failure through the outbox | External effects require receiver idempotency; legacy unleased rows are excluded |
 | Consumer group disappears | Running consumers restore it at 0; retained history can replay | Replay cost; notifier callbacks do not yet have durable deduplication |
 
 Current Kubernetes Redis has no persistent volume or explicit AOF configuration. Persistence reduces loss risk, but does not replace reconciliation or backups. PostgreSQL also needs persistent storage; an outbox cannot protect data lost from the authoritative database. See the [recovery design](REDIS-RECOVERY-DESIGN.md) for classification, fencing, and test coverage.
@@ -268,9 +271,10 @@ Agree on a workload and success thresholds before running these experiments. The
 | [recovery.go](../backend/api-service/recovery.go) and [migration 000004](../backend/db/migrations/000004_add_delivery_inspection.up.sql) | Inspect known delivery and rearm eligible pending attempts | Why is age insufficient, and what fences a stale repair? |
 | [consumer.go](../backend/worker-service/consumer.go) | Bounded reads and acknowledgement | When may Redis delivery be acknowledged? |
 | [jobs.go](../backend/worker-service/jobs.go) | Atomic claims and fenced outcome transactions | Why can duplicate deliveries not independently claim the same pending attempt? |
+| [leases.go](../backend/worker-service/leases.go) and [execution_recovery.go](../backend/api-service/execution_recovery.go) | Renew ownership; recover expired executions through the outbox | What happens if a worker dies while Redis is also down? |
 | [executor.go](../backend/worker-service/executor.go) | Execute with deadlines | Which failures belong to the job rather than publication? |
 
-A defensible description is: "I addressed PostgreSQL–Redis dual-write failure with a transactional outbox and guarded execution claims. For Redis data loss, I added receipt-based delivery inspection and fenced repair of the same pending attempt, while leaving healthy backlog queued. I tested duplicates, missing streams/groups, stale inspectors, and cancellation/claim races with real PostgreSQL and Redis. Already-running executions still need a separate lease protocol."
+A defensible description is: "I addressed PostgreSQL–Redis dual-write failure with a transactional outbox and guarded execution claims. Delivery inspection restores lost pending messages while leaving healthy backlog queued. Per-execution database leases recover interrupted workers by committing retries through that same outbox, even during a Redis outage. I tested stale owners, database races, stream/group loss, and real worker crashes. HTTP retries carry a stable idempotency key; the receiver must deduplicate effects."
 
 ## Alternative: PostgreSQL-only queue
 

@@ -6,6 +6,9 @@ import (
 )
 
 type Job struct {
+	WorkerID       string          `json:"-"`
+	LeaseUntil     time.Time       `json:"-"` // Conservative local deadline, including monotonic time.
+	TaskUntil      time.Time       `json:"-"`
 	ExecutionToken string          `json:"-"`
 	ID             string          `json:"id"`
 	Type           string          `json:"type"`

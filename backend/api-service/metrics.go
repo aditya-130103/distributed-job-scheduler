@@ -35,11 +35,16 @@ var outboxOldestAge = prometheus.NewGauge(prometheus.GaugeOpts{
 })
 
 func initMetrics() {
+	prometheus.MustRegister(executionRecoveries)
 	prometheus.MustRegister(jobsSubmittedTotal)
 	prometheus.MustRegister(httpRequestDuration)
 	prometheus.MustRegister(outboxPublishedTotal, outboxPublishFailuresTotal, outboxPending, outboxOldestAge)
 	prometheus.MustRegister(recoveryInspections, recoveryRepairs)
 }
+
+var executionRecoveries = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "execution_recoveries_total", Help: "Committed expired-execution recoveries by resulting pending or failed state.",
+}, []string{"status"})
 
 var recoveryInspections = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Name: "delivery_inspections_total", Help: "Delivery observations by bounded outcome; stale also counts a rejected repair.",

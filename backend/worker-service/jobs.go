@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,15 +15,28 @@ import (
 
 func (runner *jobRunner) claimJob(ctx context.Context, id string, attempt int) (*Job, error) {
 	var job Job
+	started := time.Now()
+	workerID := runner.consumer
+	if workerID == "" {
+		workerID = "worker-" + rand.Text()
+	}
+	var leaseRemaining, taskRemaining float64
 	err := runner.db.QueryRow(ctx, `UPDATE jobs
-        SET status='running', execution_token=gen_random_uuid(), updated_at=now()
+        SET status='running', execution_token=gen_random_uuid(), updated_at=clock_timestamp(),
+            worker_id=$3, execution_deadline=clock_timestamp()+(timeout_seconds * interval '1 second'),
+            lease_expires_at=clock_timestamp()+LEAST($4 * interval '1 millisecond',(timeout_seconds+5) * interval '1 second')
         WHERE id=$1 AND status='pending' AND retry_count=$2
         RETURNING id::text, type, status, payload, max_retries, retry_count, timeout_seconds,
-                  COALESCE(callback_url,''), COALESCE(error_message,''), created_at, updated_at, execution_token::text`,
-		id, attempt).Scan(&job.ID, &job.Type, &job.Status, &job.Payload, &job.MaxRetries,
+                  COALESCE(callback_url,''), COALESCE(error_message,''), created_at, updated_at, execution_token::text,worker_id,
+                  EXTRACT(EPOCH FROM (lease_expires_at-clock_timestamp()))::double precision,
+                  EXTRACT(EPOCH FROM (execution_deadline-clock_timestamp()))::double precision`,
+		id, attempt, workerID, runner.leaseDuration().Milliseconds()).Scan(&job.ID, &job.Type, &job.Status, &job.Payload, &job.MaxRetries,
 		&job.RetryCount, &job.TimeoutSeconds, &job.CallbackURL, &job.ErrorMessage,
-		&job.CreatedAt, &job.UpdatedAt, &job.ExecutionToken)
+		&job.CreatedAt, &job.UpdatedAt, &job.ExecutionToken, &job.WorkerID, &leaseRemaining, &taskRemaining)
 	if err == nil {
+		remaining := time.Duration(leaseRemaining * float64(time.Second))
+		job.LeaseUntil = started.Add(remaining - runner.leaseMargin(remaining))
+		job.TaskUntil = started.Add(time.Duration(taskRemaining * float64(time.Second)))
 		return &job, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -59,10 +73,16 @@ func (runner *jobRunner) finishJob(ctx context.Context, job Job, execErr error) 
 		return err
 	}
 	defer tx.Rollback(ctx)
+	var lockedID string
+	if err := tx.QueryRow(ctx, "SELECT id::text FROM jobs WHERE id=$1 FOR UPDATE", job.ID).Scan(&lockedID); err != nil {
+		return err
+	}
 	tag, err := tx.Exec(ctx, `UPDATE jobs
-        SET status=$1, retry_count=$2, error_message=NULLIF($3,''), updated_at=$4, execution_token=NULL
-        WHERE id=$5 AND status='running' AND retry_count=$6 AND execution_token=$7`,
-		status, attempt, errorMessage, finishedAt, job.ID, job.RetryCount, job.ExecutionToken)
+        SET status=$1, retry_count=$2, error_message=NULLIF($3,''), updated_at=clock_timestamp(), execution_token=NULL,
+            worker_id=NULL,lease_expires_at=NULL,execution_deadline=NULL
+        WHERE id=$4 AND status='running' AND retry_count=$5 AND execution_token=$6
+          AND lease_expires_at>clock_timestamp()`,
+		status, attempt, errorMessage, job.ID, job.RetryCount, job.ExecutionToken)
 	if err != nil {
 		return err
 	}

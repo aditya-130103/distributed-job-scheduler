@@ -67,7 +67,7 @@ The approximate target is `ceil(unreadLag / 10)`, bounded by the minimum and max
 
 Inspect `XINFO GROUPS jobs`, the ScaledObject conditions, and the generated HPA metrics while submitting a controlled workload. Confirm that unread lag grows when execution slots are full and decreases as workers complete jobs. Validate replica changes under load, including long-running tasks and termination during scale-down.
 
-Worker shutdown currently allows 20 seconds to drain. Jobs that outlast that window, or whose worker dies, can remain running because automatic lease recovery is still pending. A falling unread lag does not mean every execution has finished. Autoscaling therefore still needs interruption/recovery validation before production use; see [durable dispatch limits](DURABLE-DISPATCH.md).
+Worker shutdown allows 20 seconds to drain while active execution leases renew. Uncommitted leased executions become eligible for bounded retry/failure recovery after expiry; legacy unleased running rows need manual investigation. A falling unread lag does not mean every execution has finished. Native-process crash/pause tests cover the lease protocol, but live Kubernetes scale-down and interruption behavior still need validation; see [worker recovery](WORKER-RECOVERY-DESIGN.md) and [durable dispatch limits](DURABLE-DISPATCH.md).
 
 ## Related components
 

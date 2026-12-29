@@ -31,6 +31,9 @@ func executeJob(ctx context.Context, job Job) error {
 		if err != nil {
 			return err
 		}
+		if job.ID != "" {
+			req.Header.Set("Idempotency-Key", job.ID)
+		}
 		response, err := http.DefaultClient.Do(req)
 		if err != nil {
 			return err

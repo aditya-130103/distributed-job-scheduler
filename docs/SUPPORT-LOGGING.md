@@ -46,10 +46,14 @@ The worker can begin before the publisher's log line arrives in a log collector.
 | delivery.inspection_degraded | Delivery state could not be established or repair failed; check dependency errors; unknown is not proof of message loss |
 | delivery.old_ack_failed | Replacement obligation is committed, but old PEL cleanup failed; publication can continue |
 | stream.group_created | Group was created at 0; retained history may replay; workers apply durable attempt guards |
+| execution.lease_renewal_failed | Database renewal failed or its result is uncertain; worker retries only within its remaining ownership allowance |
+| execution.lease_lost | Local execution is being cancelled; expiry or ownership change prevents old-owner outcome writes |
+| execution.recovered | Expired execution became the next pending attempt or terminal failure; its retry/DLQ outbox event is committed even if Redis is down |
+| execution.recovery_failed | Recovery database transaction failed; inspect error, constraints, and dependency health |
 | job.claim_skipped / delivery.skipped | Current durable state or attempt is ineligible; inspect current_status and current_attempt |
 | job.execution_failed then job.retry_scheduled | The attempt failed, but another execution is durably queued |
 | job.failed | Execution retries are exhausted and a failure-notification event was committed |
-| job.outcome_commit_failed | Execution happened but its result was not durably recorded; investigate side effects before replaying |
+| job.outcome_commit_failed | Result is uncommitted or uncertain; a remaining running lease can expire and trigger recovery. Check durable state and receiver idempotency before manual replay |
 | delivery.ack_failed | Durable outcome handling succeeded; Redis tracking may still show the entry as pending |
 | callback.delivery_abandoned | Callback retries were exhausted; this notifier has no durable callback retry queue |
 | dlq.acknowledged with callback_delivered=false | No callback was configured, or delivery failed and was abandoned; inspect preceding events |
@@ -78,7 +82,7 @@ jq -s --arg id 'JOB_UUID' \
 ## Remaining support work
 
 - Persist an attempt/event timeline with actual queued, started, and finished timestamps. Logs can be lost and are not a transactional audit trail. The dashboard currently displays latest state, not full execution history.
-- Add worker leases/recovery and an operator runbook for interrupted execution. Logs expose stuck work; they do not recover it.
+- Alert on repeated execution recovery/renewal failures and identify legacy unleased running rows. Use the [worker recovery procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment) to reproduce interrupted execution.
 - Add durable callback delivery, bounded notifier concurrency, HTTP timeouts, and real shutdown draining. Logging now makes abandoned callbacks explicit, but the existing delivery policy is unchanged.
 - Add centralized collection, retention/rotation, and alerts for old outbox events, stale running claims, unread lag, and pending-entry age. Local demo log files are not rotated.
 - Add readiness endpoints and actual dependency health to the UI. Its current health card summarizes job outcomes rather than testing dependencies.

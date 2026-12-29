@@ -25,6 +25,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	executionRecovery, err := loadExecutionRecoveryConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
 	initDB()
 	defer db.Close()
 
@@ -37,12 +41,17 @@ func main() {
 	defer stopDispatch()
 	dispatchDone := make(chan struct{})
 	recoveryDone := make(chan struct{})
+	executionRecoveryDone := make(chan struct{})
 	dispatcher := &outboxDispatcher{db: db, redis: redisClient, recovery: recovery}
 	go func() {
 		defer close(dispatchDone)
 		dispatcher.run(dispatchCtx)
 	}()
 	go func() { defer close(recoveryDone); dispatcher.runRecovery(dispatchCtx) }()
+	go func() {
+		defer close(executionRecoveryDone)
+		(&executionReaper{db: db, config: executionRecovery}).run(dispatchCtx)
+	}()
 
 	address := os.Getenv("HTTP_ADDR")
 	if address == "" {
@@ -50,6 +59,7 @@ func main() {
 	}
 	slog.Info("service.starting", "http_addr", address, "dispatch_batch", 16, "dispatch_lease_seconds", 60)
 	slog.Info("delivery.recovery_started", "grace_seconds", recovery.Grace.Seconds(), "interval_seconds", recovery.Interval.Seconds(), "batch", recovery.Batch)
+	slog.Info("execution.recovery_started", "interval_seconds", executionRecovery.Interval.Seconds(), "batch", executionRecovery.Batch)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", homeHandler)
@@ -86,5 +96,6 @@ func main() {
 	stopDispatch()
 	<-dispatchDone
 	<-recoveryDone
+	<-executionRecoveryDone
 	log.Println("api-service stopped")
 }
