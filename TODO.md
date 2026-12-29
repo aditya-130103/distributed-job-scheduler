@@ -19,7 +19,7 @@ Lifecycle logging and support visibility follow-ups: [Support logging](docs/SUPP
 - [x] Implement [delivery-aware reconciliation](docs/REDIS-RECOVERY-DESIGN.md): receipt/version metadata, fair reservations, bounded Redis checks, conditional same-attempt repair
 - [x] Restore consumer groups at 0 and recover abandoned deliveries only while PostgreSQL still says pending
 - [x] Test lost messages, healthy backlog, unknown state, concurrent inspections, claim/cancellation races, stale observations, and an actual disposable Redis restart
-- [ ] Add worker leases/heartbeats and Redis pending-entry reclamation; execution-token fencing exists, but abandoned claims are not yet recovered
+- [ ] Implement [per-execution leases, heartbeats, and fenced recovery](docs/WORKER-RECOVERY-DESIGN.md); commit interrupted-attempt retries through the outbox even while Redis is down
 - [x] Define/test receipt bootstrap for legacy published events; same event/attempt, normal worker duplicate guards
 - [ ] Define safe Redis/outbox retention and cleanup of old PEL remnants/tombstones
 - [ ] Persist webhook deliveries and bound notifier concurrency/retries/shutdown

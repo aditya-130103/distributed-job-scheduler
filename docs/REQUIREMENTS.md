@@ -34,6 +34,8 @@ Workers do not poll PostgreSQL for unfinished jobs. The dispatcher polls unpubli
 
 ## Next reliability requirements
 
+The next accepted implementation is [worker execution leases and crash recovery](WORKER-RECOVERY-DESIGN.md). Every worker remains active; leases are per execution. An expired running execution consumes one retry when budget remains. Recovery must atomically clear old ownership, move to the next pending attempt, and insert its outbox event. If Redis is down, this transaction still commits in PostgreSQL; the existing dispatcher retries publication without consuming additional execution retries. Without retry budget, commit failure and a DLQ event instead. Expired owners must not renew or overwrite outcomes. Legacy running rows without leases require manual investigation. This requirement is documented first; implementation/tests follow in a separate commit.
+
 - Keep PostgreSQL as the authoritative job store and Redis Streams as the execution delivery path. The [architecture comparison](ARCHITECTURE.md) records the tradeoffs; a PostgreSQL-only queue remains a benchmark alternative, not the selected next implementation.
 - Benchmark the implemented [delivery-aware reconciliation](REDIS-RECOVERY-DESIGN.md). Old published/pending work is an inspection candidate, not proof of loss. Validate inspection cost, recovery latency, and query plans against realistic backlog.
 - Worker leases/heartbeats and fenced running-job recovery; general PEL/history cleanup beyond best-effort abandoned pre-claim cleanup.

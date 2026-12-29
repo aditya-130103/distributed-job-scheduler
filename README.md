@@ -87,6 +87,7 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
 |---|---|
 | [Architecture and decisions](docs/ARCHITECTURE.md) | Why PostgreSQL plus Redis, atomic two-table submission, dispatcher/worker responsibilities, batch tradeoffs, and implemented limits |
 | [Redis recovery design](docs/REDIS-RECOVERY-DESIGN.md) | Implemented delivery inspection/repair, backlog handling, metadata, races, alternatives, and test evidence |
+| [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Accepted next design: execution leases, heartbeats, retry/outbox transactions during Redis outages, and stale-worker fencing |
 | [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
 | [Requirements](docs/REQUIREMENTS.md) and [TODO](TODO.md) | What is delivered and what is still planned |
 
