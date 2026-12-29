@@ -64,7 +64,7 @@ func TestOutboxMigration(t *testing.T) {
 	}
 	defer migration.Close()
 	for i := 0; i < 2; i++ {
-		if err := applyMigrations(migration); err != nil {
+		if err := migration.Migrate(6); err != nil && err != migrate.ErrNoChange {
 			t.Fatalf("migration run %d: %v", i+1, err)
 		}
 	}
@@ -138,7 +138,7 @@ func TestOutboxMigration(t *testing.T) {
 		AND column_name IN ('worker_id','lease_expires_at','execution_deadline')`, schema).Scan(&leaseColumns); err != nil || leaseColumns != 0 {
 		t.Fatalf("lease columns survived rollback: %d %v", leaseColumns, err)
 	}
-	if err := applyMigrations(migration); err != nil {
+	if err := migration.Migrate(6); err != nil && err != migrate.ErrNoChange {
 		t.Fatal(err)
 	}
 	if err := conn.QueryRowContext(ctx, "SELECT status='running' AND lease_expires_at IS NULL FROM jobs WHERE id=$1", jobID).Scan(&unleased); err != nil || !unleased {
@@ -152,7 +152,7 @@ func TestOutboxMigration(t *testing.T) {
 		WHERE table_schema=$1 AND table_name='job_outbox' AND column_name IN ('redis_message_id','next_check_at','inspection_token')`, schema).Scan(&receiptColumns); err != nil || receiptColumns != 0 {
 		t.Fatalf("inspection columns survived rollback: %d %v", receiptColumns, err)
 	}
-	if err := applyMigrations(migration); err != nil {
+	if err := migration.Migrate(6); err != nil && err != migrate.ErrNoChange {
 		t.Fatalf("reapply delivery inspection: %v", err)
 	}
 	var legacy, due bool
@@ -163,7 +163,40 @@ func TestOutboxMigration(t *testing.T) {
 	if err := migration.Migrate(2); err != nil {
 		t.Fatalf("outbox rollback: %v", err)
 	}
-	if err := applyMigrations(migration); err != nil {
+	if err := migration.Migrate(6); err != nil && err != migrate.ErrNoChange {
 		t.Fatalf("reapply outbox: %v", err)
+	}
+
+	// Stage the legacy ownership cutover before enabling the new API.
+	if err := migration.Migrate(7); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, "ALTER TABLE jobs ALTER COLUMN application_id SET NOT NULL"); err == nil {
+		t.Fatal("unmapped legacy job accepted")
+	}
+	var team, app string
+	if err := conn.QueryRowContext(ctx, "INSERT INTO teams(name,slug) VALUES('Team','team') RETURNING id").Scan(&team); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRowContext(ctx, "INSERT INTO applications(team_id,name,slug) VALUES($1,'App','app') RETURNING id", team).Scan(&app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, "UPDATE jobs SET team_id=$1,application_id=$2", team, app); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := applyMigrations(migration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, statement := range []string{
+		"INSERT INTO jobs(type) VALUES('noop')",
+		"UPDATE jobs SET application_id=gen_random_uuid()",
+		"UPDATE jobs SET team_id=gen_random_uuid()",
+		"UPDATE applications SET team_id=gen_random_uuid()",
+	} {
+		if _, err := conn.ExecContext(ctx, statement); err == nil {
+			t.Errorf("ownership constraint accepted %s", statement)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,15 +34,7 @@ func middleware(next http.Handler) http.Handler {
 		requestID := uuid.NewString()
 		r = r.WithContext(context.WithValue(r.Context(), requestIDKey{}, requestID))
 		w.Header().Set("X-Request-ID", requestID)
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
+		w.Header().Set("Cache-Control", "private, no-store")
 
 		if r.URL.Path == "/favicon.ico" {
 			next.ServeHTTP(w, r)
@@ -93,29 +86,6 @@ func homeHandler(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte("API Service is running"))
 }
 
-func getJobHandler(w http.ResponseWriter, r *http.Request) {
-	rows, err := db.Query(context.Background(),
-		"SELECT id, type, status, payload, max_retries, retry_count, timeout_seconds, callback_url, error_message, created_at, updated_at FROM jobs")
-	if err != nil {
-		writeError(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	defer rows.Close()
-
-	var jobs []Job
-	for rows.Next() {
-		var job Job
-		err = rows.Scan(&job.ID, &job.Type, &job.Status, &job.Payload, &job.MaxRetries, &job.RetryCount, &job.TimeoutSeconds, &job.CallbackURL, &job.ErrorMessage, &job.CreatedAt, &job.UpdatedAt)
-		if err != nil {
-			writeError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		jobs = append(jobs, job)
-	}
-
-	writeJSON(w, http.StatusOK, jobs)
-}
-
 func createJobHandler(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	body, err := io.ReadAll(r.Body)
@@ -131,11 +101,26 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
 
 	var req CreateJobRequest
-	if err = json.Unmarshal(body, &req); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err = decoder.Decode(&req); err != nil {
 		writeError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
+	if err = decoder.Decode(&struct{}{}); err != io.EOF {
+		writeError(w, "expected a single JSON object", 400)
+		return
+	}
+	scope, err := resolveScope(r, true, req.ApplicationID)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	if scope.ApplicationID == "" {
+		writeError(w, "application_id is required for submission", 400)
+		return
+	}
 	if req.Payload == nil {
 		req.Payload = json.RawMessage(`{}`)
 	}
@@ -165,7 +150,7 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now()
 	job := Job{
-		ID:             uuid.New().String(),
+		ID: uuid.New().String(), TeamID: scope.TeamID, ApplicationID: scope.ApplicationID, CreatedByUserID: scope.UserID, CreatedByKeyID: scope.KeyID,
 		Type:           req.Type,
 		Status:         "pending",
 		Payload:        req.Payload,
@@ -180,30 +165,21 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if err := persistJob(ctx, job); err != nil {
-		slog.Error("job.accept_failed", "job_id", job.ID, "request_id", requestID(r), "error", logError(err))
-		writeError(w, "failed to persist job", http.StatusInternalServerError)
+		requestLogger(r, scope).Error("job.accept_failed", "job_id", job.ID, "error", logError(err))
+		var denied *apiError
+		if errors.As(err, &denied) {
+			respondError(w, err)
+		} else {
+			writeError(w, "failed to persist job", 500)
+		}
 		return
 	}
 	jobsSubmittedTotal.WithLabelValues(job.Type).Inc()
-	slog.Info("job.accepted", "job_id", job.ID, "request_id", requestID(r), "job_type", job.Type,
+	requestLogger(r, scope).Info("job.accepted", "job_id", job.ID, "job_type", job.Type,
 		"attempt", 0, "status", "pending", "max_retries", job.MaxRetries, "timeout_seconds", job.TimeoutSeconds,
 		"callback_configured", job.CallbackURL != "", "outbox_committed", true)
 
 	writeJSON(w, http.StatusCreated, job)
-}
-
-func getJobByIdHandler(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	row := db.QueryRow(context.Background(),
-		"SELECT id, type, status, payload, max_retries, retry_count, timeout_seconds, callback_url, error_message, created_at, updated_at FROM jobs WHERE id = $1", id)
-
-	var job Job
-	if err := row.Scan(&job.ID, &job.Type, &job.Status, &job.Payload, &job.MaxRetries, &job.RetryCount, &job.TimeoutSeconds, &job.CallbackURL, &job.ErrorMessage, &job.CreatedAt, &job.UpdatedAt); err != nil {
-		writeError(w, "job not found", http.StatusNotFound)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, job)
 }
 
 // Only fields that cannot bypass execution ownership are writable.
@@ -215,6 +191,11 @@ type updateJobRequest struct {
 }
 
 func updateJobHandler(w http.ResponseWriter, r *http.Request) {
+	scope, err := resolveScope(r, true, "")
+	if err != nil {
+		respondError(w, err)
+		return
+	}
 	id := r.PathValue("id")
 	if _, err := uuid.Parse(id); err != nil {
 		writeError(w, "invalid job id", http.StatusBadRequest)
@@ -242,25 +223,30 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	tag, err := db.Exec(ctx, `UPDATE jobs
+	tag, err := db.Exec(ctx, `UPDATE jobs j
         SET payload=COALESCE($1::jsonb,payload), max_retries=COALESCE($2,max_retries),
             timeout_seconds=COALESCE($3,timeout_seconds), callback_url=COALESCE($4,callback_url), updated_at=now()
-        WHERE id=$5 AND status='pending' AND retry_count=0`,
-		req.Payload, req.MaxRetries, req.TimeoutSeconds, req.CallbackURL, id)
+        WHERE j.id=$5 AND status='pending' AND retry_count=0 AND `+scopeSQL("j", 6),
+		append([]any{req.Payload, req.MaxRetries, req.TimeoutSeconds, req.CallbackURL, id}, scope.args()...)...)
 	if err != nil {
-		slog.Error("job.update_failed", "job_id", id, "request_id", requestID(r), "error", logError(err))
+		requestLogger(r, scope).Error("job.update_failed", "job_id", id, "error", logError(err))
 		writeError(w, "failed to update job", http.StatusInternalServerError)
 		return
 	}
 	if tag.RowsAffected() == 0 {
-		writeMutationConflict(ctx, w, id, "job can only be edited before its first execution")
+		writeMutationConflict(ctx, w, scope, id, "job can only be edited before its first execution")
 		return
 	}
-	slog.Info("job.updated", "job_id", id, "request_id", requestID(r))
+	requestLogger(r, scope).Info("job.updated", "job_id", id)
 	writeJSON(w, http.StatusOK, map[string]any{"message": "job updated successfully"})
 }
 
 func cancelJobHandler(w http.ResponseWriter, r *http.Request) {
+	scope, err := resolveScope(r, true, "")
+	if err != nil {
+		respondError(w, err)
+		return
+	}
 	id := r.PathValue("id")
 	if _, err := uuid.Parse(id); err != nil {
 		writeError(w, "invalid job id", http.StatusBadRequest)
@@ -269,24 +255,24 @@ func cancelJobHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	// Competes atomically with the worker's pending -> running claim.
-	tag, err := db.Exec(ctx, `UPDATE jobs SET status='cancelled', updated_at=now()
-        WHERE id=$1 AND status='pending'`, id)
+	tag, err := db.Exec(ctx, `UPDATE jobs j SET status='cancelled', updated_at=now()
+        WHERE j.id=$1 AND status='pending' AND `+scopeSQL("j", 2), append([]any{id}, scope.args()...)...)
 	if err != nil {
-		slog.Error("job.cancel_failed", "job_id", id, "request_id", requestID(r), "error", logError(err))
+		requestLogger(r, scope).Error("job.cancel_failed", "job_id", id, "error", logError(err))
 		writeError(w, "failed to cancel job", http.StatusInternalServerError)
 		return
 	}
 	if tag.RowsAffected() == 0 {
-		writeMutationConflict(ctx, w, id, "only pending jobs can be cancelled")
+		writeMutationConflict(ctx, w, scope, id, "only pending jobs can be cancelled")
 		return
 	}
-	slog.Info("job.cancelled", "job_id", id, "request_id", requestID(r), "status", "cancelled")
+	requestLogger(r, scope).Info("job.cancelled", "job_id", id, "status", "cancelled")
 	writeJSON(w, http.StatusOK, map[string]any{"message": "job cancelled successfully"})
 }
 
-func writeMutationConflict(ctx context.Context, w http.ResponseWriter, id, message string) {
+func writeMutationConflict(ctx context.Context, w http.ResponseWriter, scope accessScope, id, message string) {
 	var exists bool
-	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM jobs WHERE id=$1)", id).Scan(&exists); err != nil {
+	if err := db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM jobs j WHERE j.id=$1 AND "+scopeSQL("j", 2)+")", append([]any{id}, scope.args()...)...).Scan(&exists); err != nil {
 		writeError(w, "failed to query job", http.StatusInternalServerError)
 	} else if !exists {
 		writeError(w, "job not found", http.StatusNotFound)

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 )
@@ -31,4 +32,8 @@ func logError(err error) string {
 		return logError(transport.Err)
 	}
 	return err.Error()
+}
+
+func requestLogger(r *http.Request, scope accessScope) *slog.Logger {
+	return slog.Default().With("request_id", requestID(r), "team_id", scope.TeamID, "application_id", scope.ApplicationID, "user_id", scope.UserID, "key_id", scope.KeyID)
 }

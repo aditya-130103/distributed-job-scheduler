@@ -70,7 +70,7 @@ func TestNotificationReadAndConcurrentReplay(t *testing.T) {
 		req := httptest.NewRequest(method, path, nil)
 		req.SetPathValue("id", id)
 		w := httptest.NewRecorder()
-		handler(w, req)
+		handler(w, fixtureRequest(req))
 		return w
 	}
 	read := call("GET", "/jobs/"+id+"/notification", getNotificationHandler)
@@ -116,13 +116,13 @@ func TestNotificationReadAndConcurrentReplay(t *testing.T) {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.SetPathValue("id", "bad")
 		w := httptest.NewRecorder()
-		handler(w, r)
+		handler(w, fixtureRequest(r))
 		if w.Code != 400 {
 			t.Fatalf("bad UUID: %d", w.Code)
 		}
 		r.SetPathValue("id", "00000000-0000-0000-0000-000000000000")
 		w = httptest.NewRecorder()
-		handler(w, r)
+		handler(w, fixtureRequest(r))
 		if w.Code != 404 {
 			t.Fatalf("missing notification: %d", w.Code)
 		}

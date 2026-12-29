@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -13,6 +12,11 @@ import (
 )
 
 func getNotificationHandler(w http.ResponseWriter, r *http.Request) {
+	scope, err := resolveScope(r, false, "")
+	if err != nil {
+		respondError(w, err)
+		return
+	}
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeError(w, "invalid job id", http.StatusBadRequest)
@@ -29,7 +33,7 @@ func getNotificationHandler(w http.ResponseWriter, r *http.Request) {
 		'attempts',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.replay_count DESC,a.attempt DESC) FROM (
 		  SELECT replay_count,attempt,status,http_status,error,started_at,finished_at
 		  FROM webhook_attempts WHERE delivery_id=d.id ORDER BY replay_count DESC,attempt DESC LIMIT 20
-		) a),'[]'::jsonb)) FROM webhook_deliveries d WHERE job_id=$1`, id.String()).Scan(&body)
+		) a),'[]'::jsonb)) FROM webhook_deliveries d JOIN jobs j ON j.id=d.job_id WHERE j.id=$1 AND `+scopeSQL("j", 2), append([]any{id.String()}, scope.args()...)...).Scan(&body)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeError(w, "notification not found", http.StatusNotFound)
 		return
@@ -42,6 +46,11 @@ func getNotificationHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func replayNotificationHandler(w http.ResponseWriter, r *http.Request) {
+	scope, err := resolveScope(r, true, "")
+	if err != nil {
+		respondError(w, err)
+		return
+	}
 	id, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		writeError(w, "invalid job id", http.StatusBadRequest)
@@ -51,13 +60,13 @@ func replayNotificationHandler(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	var eventID string
 	var replay int
-	err = db.QueryRow(ctx, `UPDATE webhook_deliveries SET status='pending',attempt_count=0,replay_count=replay_count+1,
+	err = db.QueryRow(ctx, `UPDATE webhook_deliveries d SET status='pending',attempt_count=0,replay_count=replay_count+1,
 		next_attempt_at=clock_timestamp(),updated_at=clock_timestamp(),last_replayed_at=clock_timestamp(),
-		last_error=NULL,last_http_status=NULL WHERE job_id=$1 AND status='exhausted'
-		RETURNING id::text,replay_count`, id.String()).Scan(&eventID, &replay)
+		last_error=NULL,last_http_status=NULL FROM jobs j WHERE d.job_id=j.id AND j.id=$1 AND d.status='exhausted' AND `+scopeSQL("j", 2)+`
+ RETURNING d.id::text,d.replay_count`, append([]any{id.String()}, scope.args()...)...).Scan(&eventID, &replay)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool
-		if err = db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM webhook_deliveries WHERE job_id=$1)", id.String()).Scan(&exists); err != nil {
+		if err = db.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM webhook_deliveries d JOIN jobs j ON j.id=d.job_id WHERE j.id=$1 AND "+scopeSQL("j", 2)+")", append([]any{id.String()}, scope.args()...)...).Scan(&exists); err != nil {
 			writeError(w, "unable to replay notification", http.StatusServiceUnavailable)
 		} else if !exists {
 			writeError(w, "notification not found", http.StatusNotFound)
@@ -70,6 +79,6 @@ func replayNotificationHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "unable to replay notification", http.StatusServiceUnavailable)
 		return
 	}
-	slog.Warn("callback.replay_requested", "job_id", id.String(), "event_id", eventID, "replay_count", replay, "request_id", requestID(r))
+	requestLogger(r, scope).Warn("callback.replay_requested", "job_id", id.String(), "event_id", eventID, "replay_count", replay)
 	writeJSON(w, http.StatusAccepted, map[string]any{"event_id": eventID, "status": "pending", "replay_count": replay})
 }

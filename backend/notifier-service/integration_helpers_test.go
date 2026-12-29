@@ -65,5 +65,14 @@ func integrationDB(t *testing.T) *pgxpool.Pool {
 			t.Fatalf("apply %s: %v", path, err)
 		}
 	}
+	// Test-only ownership defaults keep existing recovery fixtures concise.
+	// Production migrations never create a fallback team or application.
+	if _, err := pool.Exec(ctx, `
+ INSERT INTO teams(id,name,slug) VALUES('10000000-0000-0000-0000-000000000001','Fixture','fixture');
+ INSERT INTO applications(id,team_id,name,slug) VALUES('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','Fixture','fixture');
+ ALTER TABLE jobs ALTER COLUMN team_id SET DEFAULT '10000000-0000-0000-0000-000000000001';
+ ALTER TABLE jobs ALTER COLUMN application_id SET DEFAULT '20000000-0000-0000-0000-000000000001';`); err != nil {
+		t.Fatal(err)
+	}
 	return pool
 }

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
@@ -29,16 +28,27 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	authConfig, err := loadAuthConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
 	initDB()
 	defer db.Close()
 
 	initRedis()
 	defer redisClient.Close()
 
+	var ready bool
+	if err = db.QueryRow(context.Background(), "SELECT count(*)=2 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='jobs' AND column_name IN ('team_id','application_id') AND is_nullable='NO'").Scan(&ready); err != nil || !ready {
+		log.Fatal("apply ownership migrations and map legacy jobs before starting API")
+	}
+	auth := &authServer{pool: db, config: authConfig, oidc: &oidcLogin{}}
 	initMetrics()
+	startPrivateMetrics()
 
 	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
 	defer stopDispatch()
+	go auth.cleanup(dispatchCtx)
 	dispatchDone := make(chan struct{})
 	recoveryDone := make(chan struct{})
 	executionRecoveryDone := make(chan struct{})
@@ -61,16 +71,7 @@ func main() {
 	slog.Info("delivery.recovery_started", "grace_seconds", recovery.Grace.Seconds(), "interval_seconds", recovery.Interval.Seconds(), "batch", recovery.Batch)
 	slog.Info("execution.recovery_started", "interval_seconds", executionRecovery.Interval.Seconds(), "batch", executionRecovery.Batch)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /", homeHandler)
-	mux.HandleFunc("POST /jobs", createJobHandler)
-	mux.HandleFunc("GET /jobs", getJobHandler)
-	mux.HandleFunc("GET /jobs/{id}", getJobByIdHandler)
-	mux.HandleFunc("PUT /jobs/{id}", updateJobHandler)
-	mux.HandleFunc("POST /jobs/{id}/cancel", cancelJobHandler)
-	mux.HandleFunc("GET /jobs/{id}/notification", getNotificationHandler)
-	mux.HandleFunc("POST /jobs/{id}/notification/replay", replayNotificationHandler)
-	mux.Handle("GET /metrics", promhttp.Handler())
+	mux := newAPIMux(auth)
 
 	srv := &http.Server{
 		Addr:              address,

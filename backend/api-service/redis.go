@@ -2,9 +2,10 @@ package main
 
 import (
 	"fmt"
-	redis "github.com/redis/go-redis/v9"
 	"os"
 	"time"
+
+	redis "github.com/redis/go-redis/v9"
 )
 
 var redisClient *redis.Client

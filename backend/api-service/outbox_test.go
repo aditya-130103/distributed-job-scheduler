@@ -28,7 +28,7 @@ func submitTestJob(t *testing.T) (int, Job) {
 	t.Helper()
 	request := httptest.NewRequest(http.MethodPost, "/jobs", strings.NewReader(`{"type":"noop"}`))
 	response := httptest.NewRecorder()
-	createJobHandler(response, request)
+	createJobHandler(response, fixtureRequest(request))
 	var job Job
 	if response.Code == http.StatusCreated {
 		if err := json.Unmarshal(response.Body.Bytes(), &job); err != nil {
@@ -226,7 +226,7 @@ func TestMutationGuards(t *testing.T) {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.SetPathValue("id", job.ID)
 		response := httptest.NewRecorder()
-		handler(response, req)
+		handler(response, fixtureRequest(req))
 		return response
 	}
 	response := call(http.MethodPut, "/jobs/"+job.ID, `{"payload":{"changed":true},"max_retries":0}`, updateJobHandler)
@@ -248,7 +248,7 @@ func TestMutationGuards(t *testing.T) {
 	missing := httptest.NewRequest(http.MethodPost, "/jobs/missing/cancel", nil)
 	missing.SetPathValue("id", uuid.NewString())
 	rec := httptest.NewRecorder()
-	cancelJobHandler(rec, missing)
+	cancelJobHandler(rec, fixtureRequest(missing))
 	if rec.Code != 404 {
 		t.Fatalf("missing job: %d", rec.Code)
 	}
@@ -263,4 +263,8 @@ func TestPublicationBackoffIsBounded(t *testing.T) {
 			}
 		})
 	}
+}
+
+func fixtureRequest(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), principalKey{}, principal{TeamID: "10000000-0000-0000-0000-000000000001", ApplicationID: "20000000-0000-0000-0000-000000000001"}))
 }
