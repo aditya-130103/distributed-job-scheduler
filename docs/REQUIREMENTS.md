@@ -1,163 +1,66 @@
-# Distributed Job Scheduler
+# Requirements and implementation scope
 
-## What is this project?
+Updated 2026-12-29. This document separates working capabilities from planned guarantees. See [Architecture and job delivery](ARCHITECTURE.md) for the current code path, proposed outbox, and the PostgreSQL-polling alternative.
 
-A production-grade distributed job scheduling system where clients submit jobs via API, a scheduler distributes them to workers, and workers execute them reliably — with retries, dead-letter handling, and a live dashboard.
+## Purpose
 
-Built to learn and demonstrate: Go backend engineering, distributed systems patterns, Docker, Kubernetes, and SRE fundamentals.
+Build a durable background-job service for Go applications: accept work asynchronously, execute it with controlled concurrency, persist its outcome, and notify the caller. The current repository is a development implementation; the reliability requirements below are not yet complete.
 
----
+## Current implementation
 
-## Services
-
-### `api-service` (Go)
-- REST API to submit, cancel, and query jobs
-- Validates job payloads and persists them to Postgres
-- Exposes job status and history endpoints
-- Publishes jobs to Redis Streams for the scheduler to pick up
-
-### `scheduler-service` (Go) — deferred to end of Phase 1
-- Originally planned to sit between api-service and workers for round-robin assignment and timeout handling
-- **Skipped for now**: Redis consumer groups already handle load distribution, pending entry tracking, and re-queue on crash — making a scheduler redundant for the current scope
-- **Revisit when needed for**: cron-style scheduling, priority queues, rate limiting per tenant, or job dependency chains
-- Current architecture: `api-service → Redis Stream → worker-service` (no scheduler in the middle)
-
-### `worker-service` (Go)
-- Horizontally scalable — multiple instances run in parallel
-- Pulls job assignments, executes job handlers (shell command, HTTP call, no-op)
-- Reports completion or failure back to the scheduler
-- Designed to scale with HPA in Kubernetes based on queue depth
-
-### `notifier-service` (Go)
-- Listens for job completion/failure events
-- Sends webhook callbacks to the URL specified in the job payload
-- Supports retry with exponential backoff for failed webhook deliveries
-
-### `dashboard` (Next.js)
-- Live job list with status, timestamps, retry count
-- Trigger manual retry or cancel for a job
-- Basic metrics view: jobs per minute, failure rate, queue depth
-
----
-
-## Key Technical Concepts Covered
-
-| Concept | Where |
+| Component | Implemented behavior |
 |---|---|
-| Go HTTP servers, routing | api-service |
-| Go goroutines, channels | worker-service (concurrent job execution) |
-| Redis Streams (at-least-once delivery) | scheduler ↔ worker messaging |
-| Idempotency, deduplication | scheduler-service |
-| Retry with exponential backoff + jitter | worker-service, notifier-service |
-| Dead-letter queue | scheduler-service (jobs that exceed max retries) |
-| Postgres (job persistence, audit log) | api-service |
-| Prometheus metrics | all services |
-| Structured logging (zerolog/zap) | all services |
-| Docker multi-stage builds | all services |
-| Docker Compose (local dev) | root compose file |
-| Kubernetes Deployments, Services, ConfigMaps | k8s/ directory |
-| HPA (Horizontal Pod Autoscaler) | worker-service |
-| Grafana dashboards | k8s/monitoring/ |
+| API | Submit/list/read/update/cancel endpoints; writes PostgreSQL, then independently publishes a full job snapshot to Redis |
+| Worker | Reads new entries from the Redis workers consumer group; executes noop, HTTP GET, or shell tasks in goroutines; updates PostgreSQL afterward |
+| Retry/DLQ | Immediate retry publication; failed jobs go to jobs:dlq after configured retries are exhausted |
+| Notifier | Failure-only webhook attempts; limited in-memory retry delays |
+| Dashboard | Submission, job views, cancellation, and periodic HTTP polling |
+| Deployment | Compose, Kubernetes manifests, KEDA/CPU-HPA examples, Prometheus metrics, and Grafana configuration |
 
----
+No worker polls PostgreSQL for uncompleted jobs. There is no scheduler-service, execution-claim mechanism, automatic pending-entry recovery, implemented job deadline, or bounded worker pool. Redis consumer groups track pending delivery; the current code does not automatically reclaim it after a crash.
 
-## Build Phases
+## First milestone: durable publication and safe claims — proposed
 
-### Phase 1 — Core Go (no infra)
-- api-service: submit/cancel/query jobs, Postgres storage
-- worker-service: poll for jobs, execute, update status
-- Two services talking to each other locally
+- [ ] Commit job creation and an outbox event in one PostgreSQL transaction; return success only after commit.
+- [ ] Publish outbox events through a bounded, restartable dispatcher with backoff and safe coordination across replicas.
+- [ ] Permit durable acceptance during a Redis outage while reporting degraded dispatch.
+- [ ] Carry stable event/job/attempt identifiers and atomically claim the corresponding eligible PostgreSQL job before execution.
+- [ ] Make cancellation and edits consistent with claim/state-transition rules.
+- [ ] Persist retries and their publication events together; acknowledge deliveries only after the required durable transition succeeds.
+- [ ] Test transaction rollback, Redis outage/recovery, dispatcher restart, duplicate publication, stale events, and cancellation races using real PostgreSQL/Redis fixtures.
 
-### Phase 2 — Messaging + Reliability
-- Replace DB polling with Redis Streams
-- Add retry logic, exponential backoff, dead-letter queue
-- notifier-service: webhook on job completion
+This milestone does not guarantee completion after a worker dies mid-execution or recovery of messages already confirmed published and subsequently lost by Redis. Those require the recovery mechanisms below. External HTTP/shell effects are not exactly-once.
 
-### Phase 3 — Docker
-- Dockerfile per service (multi-stage)
-- docker-compose.yml for full local stack
+## Following reliability requirements — not yet implemented
 
-### Phase 3 — Kubernetes (done)
-- Deployments, Services, ConfigMaps for all services
-- Deployed and smoke-tested on kind-multi-node-cluster (2 control-plane + 6 worker nodes)
-- End-to-end flow verified: submit → worker picks up → completed
+- Worker leases/heartbeats, fenced completion, abandoned-delivery reclamation, and durable-state reconciliation after Redis loss.
+- Bounded worker/notifier concurrency, capacity-aware reads, enforced deadlines, and shutdown that drains or leaves recoverable work.
+- Durable delayed retries with jitter, explicit retryability rules, attempt history, and controlled manual replay.
+- Persisted completion/failure notifications with stable event IDs, signatures, delivery history, and receiver deduplication guidance.
+- Persistent data stores, safe stream retention, repeatable migrations, and tested restore procedures.
+- Authentication, tenant authorization, submission idempotency, validated task payloads, request limits, and controlled outbound destinations. Shared/public deployments must not expose unrestricted shell execution.
+- Server-side pagination, bounded telemetry labels, backlog/recovery metrics, and operational runbooks.
 
-### Phase 4 — Autoscaling + Observability (in progress)
-- Convert db-migration Pod to a proper Kubernetes Job
-- Add resource requests/limits to all deployments
-- HPA on worker-service (CPU-based first, then KEDA queue-depth)
-- Prometheus + Grafana for metrics (queue depth, jobs/min, failure rate)
-- Instrument all services with Prometheus metrics
+## Application integration target
 
-### Phase 5 — Frontend
-- Next.js dashboard: live job list, retry/cancel controls, metrics view
-- SSE endpoint on api-service for live job status push
+A caller should be able to submit a named task, receive a job ID, inspect its state/result/attempts, cancel where permitted, and receive a signed terminal event. A Go client and registered-handler API can make these operations reusable outside this repository.
 
-### Phase 6 — Hardening
-- Namespace isolation, NetworkPolicy, PVC for Postgres, probes, graceful shutdown
-
----
-
-## Job Payload (Draft)
+Current example request:
 
 ```json
 {
-  "id": "uuid-auto-generated",
   "type": "http_call",
-  "payload": {
-    "url": "https://example.com/hook",
-    "method": "POST",
-    "body": "{}"
-  },
+  "payload": {"url": "https://example.com/task"},
   "max_retries": 3,
   "timeout_seconds": 30,
-  "callback_url": "https://my-service.com/job-done"
+  "callback_url": "https://example.com/job-failed"
 }
 ```
 
-## Job Types (Phase 1 scope)
-- `noop` — does nothing, useful for testing
-- `http_call` — makes an outbound HTTP request
-- `shell` — runs a shell command (sandboxed)
+Today the HTTP task is a GET, the timeout value is stored but not enforced, and the callback is used only for exhausted failures. Method/headers/body support, enforced deadlines, and success callbacks must not be inferred from this example.
 
----
+## Deferred scope
 
-## Project Structure (target)
+Add delayed execution and cron only after the reliable queue is demonstrated. Priority/fairness, dependency chains, SSE, and a separate scheduler process should follow concrete needs. Durable workflow replay, workflow signals, and a Temporal-style orchestration SDK are outside the initial project scope.
 
-```
-distributed-job-scheduler/
-├── backend/
-│   ├── api-service/
-│   │   ├── cmd/
-│   │   ├── internal/
-│   │   └── Dockerfile
-│   ├── scheduler-service/
-│   │   ├── cmd/
-│   │   ├── internal/
-│   │   └── Dockerfile
-│   ├── worker-service/
-│   │   ├── cmd/
-│   │   ├── internal/
-│   │   └── Dockerfile
-│   └── notifier-service/
-│       ├── cmd/
-│       ├── internal/
-│       └── Dockerfile
-├── frontend/
-│   └── dashboard/           (Next.js)
-├── db/
-│   └── migrations/          (SQL migration files)
-├── docs/
-│   ├── REQUIREMENTS.md
-│   └── ARCHITECTURE.md
-└── docker-compose.yml
-```
-
----
-
-## Resume Talking Points
-
-- "Built a distributed job scheduler in Go with at-least-once delivery guarantees using Redis Streams"
-- "Implemented retry with exponential backoff and dead-letter queuing for failed jobs"
-- "Deployed on Kubernetes with HPA on worker pods, scaling based on Redis queue depth"
-- "Instrumented all services with Prometheus metrics and built Grafana dashboards for queue health"
+The current plan retains Redis Streams. A PostgreSQL-only queue is a valid alternative if reducing components becomes the goal; adopting it would replace Redis job delivery rather than add an unrelated second consumer path.

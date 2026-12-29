@@ -1,225 +1,145 @@
-# Architecture & Design Discussion
+# Architecture and job delivery
 
-## What This System Does
+Reviewed against the implementation on 2026-12-29. Sections marked **current** describe the code; sections marked **proposed** describe changes that have not been implemented.
 
-Handles multiple client requests by decoupling job submission from job execution. Clients submit jobs via API and get an instant response. The actual work happens asynchronously in the background.
+## Current: how a worker gets its job
 
----
+The worker waits for messages in Redis Streams. It does not query PostgreSQL for unfinished jobs, and Redis is not used as a read-through cache for the jobs table.
 
-## The Core Problem
-
-Without a job queue:
-- Slow operations block the HTTP server
-- Traffic spikes crash the server
-- Failed jobs are lost forever
-
-With this system:
-- API responds in milliseconds (just writes to Postgres + Redis)
-- Workers execute jobs in parallel, independently
-- Failed jobs are retried automatically
-
----
-
-## Services
-
-### `api-service`
-- The front door. Accepts `POST /jobs`, `GET /jobs/:id`, `DELETE /jobs/:id`
-- Validates the job payload (type-specific rules)
-- Saves full job record to Postgres
-- Publishes job_id to Redis Stream
-- Never executes anything — just receives and records
-
-### `scheduler-service` — deferred
-- Originally planned for round-robin assignment, timeout detection, and DLQ management
-- **Skipped**: Redis consumer groups already handle distribution, coordination, and pending entry tracking
-- Revisit for: cron scheduling, priority queues, rate limiting, job dependency chains
-
-### `worker-service`
-- Horizontally scalable — multiple instances run in parallel
-- Each instance is a Redis consumer in the `workers` consumer group
-- Reads full job data directly from Redis Stream (no extra DB query needed)
-- Executes based on job type: `noop`, `http_call`, `shell`
-- On success: updates Postgres status=completed, XACKs the message
-- On failure: increments retry_count and re-queues to `jobs` stream; after max_retries exhausted, marks failed in Postgres and pushes to `jobs:dlq`
-- Scaled automatically by Kubernetes HPA based on queue depth
-
-### `notifier-service`
-- Listens on the `jobs:dlq` Redis Stream via consumer group
-- Fires a webhook POST to the `callback_url` specified in the job when retries are exhausted
-- Retries with exponential backoff if the webhook call fails
-- Skips silently if no `callback_url` was provided
-
-### `dashboard` (Next.js)
-- Live job list with status, retry count, timestamps
-- Manual retry and cancel controls
-- Metrics view: jobs/minute, failure rate, queue depth
-
----
-
-## Full Request Flow
-
-```
-Client submits POST /jobs
-        ↓
-api-service validates payload
-        ↓
-Saves full job record to Postgres (status: pending)
-Publishes full job data to Redis Stream "jobs"
-        ↓
-worker-service reads from "jobs" stream (XREADGROUP)
-        ↓
-Executes against external resource (HTTP API / OS / nothing)
-        ↓
-On success:
-  Updates Postgres: status = completed
-  XACKs the Redis message
-        ↓
-On failure (retry_count < max_retries):
-  Increments retry_count in Postgres
-  Re-queues to "jobs" stream
-        ↓
-On failure (retry_count >= max_retries):
-  Updates Postgres: status = failed
-  Pushes to "jobs:dlq" stream with error details
-  XACKs the original message
-        ↓
-notifier-service reads from "jobs:dlq"
-Fires POST to callback_url with failure details
+```mermaid
+flowchart LR
+    Client --> API
+    API -->|1. INSERT job| PG[PostgreSQL jobs table]
+    API -->|2. XADD job snapshot| Redis[Redis jobs stream]
+    Redis -->|3. XREADGROUP| Worker
+    Worker -->|4. Execute| Task[HTTP request or shell command or noop]
+    Worker -->|5. UPDATE outcome| PG
+    Worker -->|6. XACK| Redis
 ```
 
----
+The two API writes are separate operations, not one transaction across PostgreSQL and Redis. Execution can start as soon as the stream entry is available, even before the API response reaches the caller.
 
-## Postgres vs Redis — What Goes Where
+1. [createJobHandler](../backend/api-service/handlers.go) inserts the full job into PostgreSQL with status `pending`.
+2. It calls `XADD` on the `jobs` stream with a snapshot containing ID, type, payload, retry fields, timeout, callback URL, and timestamps. It returns `201 Created` even if XADD fails; that failure is only logged.
+3. [worker startup](../backend/worker-service/main.go) creates the `workers` consumer group at stream position `0` if it does not exist. Each worker uses its hostname as the consumer name.
+4. [consumeJobs](../backend/worker-service/consumer.go) calls `XREADGROUP` with group `workers`, stream `jobs`, ID `>`, count `1`, and block `0`.
+5. `parseJobFromMessage` builds the job directly from the stream fields. The worker does not fetch or claim the current PostgreSQL row before execution.
+6. `go jobExecuter(...)` executes the snapshot asynchronously. [The executor](../backend/worker-service/executor.go) updates PostgreSQL after execution, republishes retry/DLQ messages where applicable, and attempts XACK. Several database/publication failures are only logged, so acknowledgement can still occur after a failed state update.
 
-| | Postgres | Redis Stream |
-|---|---|---|
-| Stores | Full job record (all fields, payload, status, timestamps) | Full job data (id, type, payload, retries, callback_url) |
-| Purpose | Source of truth, audit log, queryable history | Fast delivery, at-least-once guarantee |
-| After job completes | Row stays forever (audit trail) | Message deleted after XACK |
-| If Redis crashes | All jobs still exist in Postgres | Re-submit jobs to rebuild the queue |
+### What the Redis read options mean
 
-Redis is the delivery bus. Postgres is the record.
-
----
-
-## How Multiple Workers Don't Pick the Same Job
-
-Workers never communicate with each other. The infrastructure handles coordination.
-
-**Phase 1 — Postgres (FOR UPDATE SKIP LOCKED):**
-```sql
-SELECT * FROM jobs
-WHERE status = 'pending'
-LIMIT 1
-FOR UPDATE SKIP LOCKED
-```
-Worker-1 locks the row. Worker-2 sees the lock, skips it, picks the next one.
-
-**Phase 2+ — Redis Stream consumer groups:**
-Redis guarantees each message in a consumer group is delivered to exactly one consumer. No extra coordination needed.
-
----
-
-## Worker Parallelism — Two Levels
-
-**Level 1: Multiple pods (Kubernetes)**
-```
-worker-pod-1 → executing job A
-worker-pod-2 → executing job B
-worker-pod-3 → executing job C
-```
-
-**Level 2: Goroutines inside each pod (Go)**
-```
-worker-pod-1:
-  goroutine 1 → job A
-  goroutine 2 → job B
-  goroutine 3 → job C
-```
-
-HPA adds pods when queue depth grows, removes them when queue drains.
-
----
-
-## Job Types and What They Operate On
-
-| Type | What the payload contains | What the worker operates on |
-|---|---|---|
-| `noop` | nothing | nothing — immediately succeeds |
-| `http_call` | url, method, headers, body | an external HTTP API |
-| `shell` | command, timeout | the OS/filesystem of the worker container |
-
-The worker reads `type` from the job record, dispatches to the right handler, executes against the external resource.
-
----
-
-## Job Payload Validation Rules
-
-### Top-level (all job types)
-- `type`: required, must be one of `noop`, `http_call`, `shell`
-- `max_retries`: optional, 0–10 (capped)
-- `timeout_seconds`: optional, 1–300 (capped)
-- `callback_url`: optional, must be a valid https URL if provided
-
-### `http_call` payload
-- `url`: required, valid https URL, no private/internal IPs (SSRF prevention)
-- `method`: required, one of GET/POST/PUT/DELETE
-- `headers`: optional, key-value map
-- `body`: optional, only allowed on POST/PUT
-
-### `shell` payload
-- `command`: required, whitelisted commands only (no pipes, semicolons, rm -rf, etc.)
-- `timeout`: optional, capped at job-level `timeout_seconds`
-
-### `noop` payload
-- Must be empty
-
----
-
-## Notification
-
-The submitter gets notified via webhook when a job completes. Two options:
-
-| Method | How |
+| Option | Meaning in this implementation |
 |---|---|
-| Webhook (push) | notifier-service POSTs to `callback_url` with job result |
-| Polling (pull) | submitter calls `GET /jobs/:id` repeatedly |
+| `GROUP workers <consumer>` | Workers share a consumer group; Redis assigns newly delivered entries among readers |
+| `STREAMS jobs >` | Read entries not previously delivered to any consumer in that group; this is not a query for unfinished PostgreSQL jobs |
+| `COUNT 1` | Return at most one entry per read; this does not limit concurrent execution to one job |
+| `BLOCK 0` | Wait indefinitely when no new entry is available, until data arrives or the connection ends |
+| `XACK` | Remove the entry from the group's pending-entry list; it does not delete the stream entry |
 
-Webhook payload example:
-```json
-{
-  "job_id": "abc-123",
-  "status": "succeeded",
-  "result": {},
-  "finished_at": "2026-07-06T10:00:00Z"
-}
+The consume loop immediately reads again after launching an execution goroutine. There is currently no worker-slot limit, so it does not wait until the worker is free. A bounded execution pool and capacity-aware fetching are planned.
+
+Consumer groups track pending deliveries, but they do not automatically finish or reassign abandoned work in this code. The worker only reads `>`; there is no pending-entry reclaim loop. Redis's initial assignment of an entry also does not prevent two different stream entries for the same job from executing concurrently.
+
+### PostgreSQL and Redis have different responsibilities
+
+| | PostgreSQL | Redis Streams |
+|---|---|---|
+| Current data | Job payload, current status, retry count, error, timestamps | Job snapshots, delivery IDs, consumer-group pending entries, failure events |
+| Current purpose | Persistence and API/dashboard queries | Delivery of work to workers and failure events to the notifier |
+| Worker reads before executing? | No | Yes |
+| Completion behavior | Worker updates the row; there is no full attempt-history table | XACK clears pending tracking; retention/trimming controls entry lifetime |
+| Redis outage recovery today | Jobs may still exist, but no process scans them to rebuild delivery | Failed publications and abandoned pending entries are not automatically recovered |
+
+A PostgreSQL job with status `pending`, a Redis pending entry, and a proposed pending outbox event are different things. They mean, respectively: the stored job state; a delivered-but-unacknowledged message; and an event still awaiting confirmed publication.
+
+## Current: why the first change is necessary
+
+For example, job J is inserted successfully, but Redis is unavailable during XADD. The API returns 201. J remains in PostgreSQL, while the worker waits on Redis and never sees J. Keeping a database row is not enough to make it execute: a component must dispatch or claim it.
+
+Related current limitations:
+
+- The executor never writes `running` before work starts. A job can still appear pending while executing.
+- The cancel endpoint changes PostgreSQL, but the worker can still execute an already-enqueued snapshot. There is no atomic cancel-versus-claim decision.
+- Retry publication and DLQ publication have the same independent-write problem as submission.
+- Approximate MAXLEN trimming is not coordinated with consumer progress; stream retention is not a recovery guarantee.
+- No automatic reconstruction exists if Redis loses entries already reported as published.
+
+## Proposed: transactional outbox plus authoritative worker claims
+
+The proposed first milestone keeps Redis delivery and makes PostgreSQL authoritative for execution eligibility. The outbox is a PostgreSQL table recording events that must be published. It is not another queue product or a requirement to introduce a separate service.
+
+```mermaid
+flowchart LR
+    Client --> API
+    API -->|One transaction| DB[PostgreSQL: job and outbox event]
+    DB -->|After commit| Accepted[201 Created]
+    DB -->|Read due outbox events| Dispatcher
+    Dispatcher -->|Publish with retries| Redis[Redis jobs stream]
+    Redis -->|Read job and attempt identifiers| Worker
+    Worker -->|Atomically claim eligible attempt| DB
+    Worker -->|Execute after successful claim| Task
+    Worker -->|Persist outcome and follow-up events| DB
+    Worker -->|Acknowledge after durable transition| Redis
 ```
 
----
+### Proposed publication steps
 
-## Stack and Why
+1. Insert the job and its outbox event in one PostgreSQL transaction. Return 201 only after commit. Neither record should remain if the transaction rolls back.
+2. Run a bounded dispatcher in the API process initially. Multiple replicas must claim disjoint outbox batches using short database transactions and expiring ownership. Do not hold long database transactions while waiting on Redis.
+3. Publish a stable event ID, job ID, and attempt/generation identifier. Record confirmed publication only after Redis accepts it. Failed publication remains retryable with backoff; expired dispatcher claims can be picked up after restart.
+4. Allow the API to start and accept work when PostgreSQL is healthy but Redis is unavailable. The dispatcher reports degradation and backlog rather than making Redis a hard requirement for submission.
 
-| Tech | Used For | Why |
+Proposed outbox fields: event ID, job ID, event type, attempt/generation, payload/schema version where needed, created/due timestamps, publication timestamp, publish-attempt count, last error, and expiring claim ownership. Final SQL belongs with the implementation migration.
+
+### Proposed worker steps
+
+1. Receive the message from Redis; use its job/attempt identifiers to find the current database state.
+2. Atomically transition the eligible attempt from pending to running and return its payload. Only the worker whose conditional claim succeeds may execute. Stale attempts and terminal/cancelled jobs must not execute.
+3. Make cancellation and editing obey the same state-transition rules. A separate read followed by an unconditional update is not sufficient.
+4. Persist outcome changes and any retry/DLQ publication event in a transaction, then acknowledge the original delivery. A failed durable transition must not be treated as completed work.
+
+A plain conditional pending-to-running claim is not the complete recovery design. Worker leases, heartbeats, fenced completion, and pending-entry reclamation follow in the next milestone. A worker that dies after claiming would otherwise leave a running job stranded.
+
+### Duplicates and the scope of the guarantee
+
+A dispatcher can publish successfully and crash before marking the outbox event published. Retrying that event can produce another Redis entry. Stable event/attempt identity and atomic database claims are therefore part of the outbox change, not optional cleanup. Different retry attempts need different identities so a legitimate retry is not discarded.
+
+This is at-least-once publication, not exactly-once external side effects. An HTTP receiver may need an idempotency key when its action can succeed before the worker records completion.
+
+The outbox repairs failed or unconfirmed publication. Recovering work after Redis loses already-confirmed entries additionally requires a durable-state reconciliation policy. Likewise, PostgreSQL durability depends on persistent storage and tested backup/restore. Neither is solved by adding an outbox table alone.
+
+### Acceptance scenarios for this milestone
+
+- Accept a job while Redis is unavailable; publish it when Redis recovers, including after dispatcher restart.
+- Fail the creation transaction and verify that neither a job nor an outbox event survives.
+- Crash after XADD but before publication confirmation and verify duplicate delivery cannot claim the same attempt concurrently.
+- Race cancellation against a claim and observe one valid state transition.
+- Deliver stale events for completed/cancelled jobs and old retry attempts; none should start an invalid execution.
+- Fail retry publication or outcome persistence; preserve recoverable state and do not acknowledge unfinished durable work.
+
+These are planned integration checks, not tests that currently exist or have passed.
+
+## Alternative: workers could poll PostgreSQL directly
+
+Yes: a worker with a free execution slot could find an eligible queued row in PostgreSQL and claim it. That is a valid database-backed queue architecture, but it is not implemented here. A broad query for jobs that are not done is unsafe because it includes work another worker already owns, cancelled work, or retries that are not due yet.
+
+A correct database-polling worker uses a short transaction: select eligible due rows with `FOR UPDATE SKIP LOCKED`, update them to running with ownership/attempt information, then commit before executing. Merely selecting a locked row and releasing the lock without recording ownership is insufficient. Crash recovery still needs leases and idempotent external effects.
+
+| Choice | Benefit | Responsibility |
 |---|---|---|
-| Go | All backend services | Goroutines for concurrency, fast HTTP servers, strong standard library |
-| Postgres | Job persistence, audit log | Durable storage, `FOR UPDATE SKIP LOCKED` for safe polling, JSONB for payload |
-| Redis Streams | Job signaling between services | At-least-once delivery, consumer groups, lightweight |
-| Prometheus | Metrics collection | Standard Go ecosystem, `/metrics` endpoint per service |
-| Grafana | Metrics visualization | Dashboards for queue depth, throughput, error rates |
-| Docker Compose | Local dev | One command to run entire stack |
-| Kubernetes + HPA | Production | Scale workers based on queue depth automatically |
-| Next.js | Dashboard | React with live updates via WebSockets/SSE |
+| PostgreSQL queue only | Fewer components and no job-to-Redis publication gap | Indexed due-work queries, polling/wakeup policy, safe claims, and lease recovery |
+| PostgreSQL + outbox + Redis | Reuses this repository's stream delivery and KEDA integration; separates durable state from delivery | Outbox publication, duplicate handling, consumer recovery, and Redis-loss reconciliation |
 
----
+Neither option is automatically faster or more production-ready; measure the workload. The documented proposal retains Redis to improve the existing architecture. It does not add a second independent PostgreSQL job-polling loop alongside Redis workers. Only the dispatcher polls outbox events; Redis workers then access PostgreSQL to claim a specific delivered job.
 
-## Build Phases
+## Other current service behavior
 
-| Phase | What gets built | Status |
-|---|---|---|
-| 1 | api-service + worker-service + notifier-service, Postgres + Redis, retry/backoff/DLQ | Done |
-| 2 | Dockerfiles, docker-compose | Done |
-| 3 | Kubernetes deployments, services, config — deployed to kind-multi-node-cluster | Done |
-| 4 | HPA (CPU-based done, KEDA queue-depth next), metrics-server, Prometheus + Grafana | In progress |
-| 5 | Next.js dashboard — live job list, retry/cancel, metrics view, SSE push | Pending |
-| 6 | Hardening — namespaces, NetworkPolicy, PVCs, probes, graceful shutdown | Pending |
-| Deferred | scheduler-service — cron, priority queues, rate limiting, job dependency chains | Deferred |
+- API routes: `POST /jobs`, `GET /jobs`, `GET /jobs/{id}`, `PUT /jobs/{id}`, and `POST /jobs/{id}/cancel`. There is no DELETE or manual-retry endpoint.
+- `noop` completes immediately. `http_call` performs GET using the payload URL; HTTP error status alone is not currently treated as execution failure. `shell` runs `sh -c` in the worker environment. Execution is not sandboxed by application code and the stored timeout is not enforced.
+- Validation checks supported type and nonnegative retry/timeout values; zero is replaced by the default. Per-type validation, upper bounds, and destination restrictions are future requirements.
+- The notifier consumes `jobs:dlq` and sends failure callbacks only. It makes up to three attempts with squared-attempt delays, not exponential backoff, then acknowledges even if delivery failed. Completed jobs have no callback; clients can query their status.
+- The dashboard polls HTTP endpoints periodically. SSE, manual replay, and attempt history remain future work.
+- KEDA configuration targets pending Redis entries. A separate CPU HPA manifest also exists; do not install competing autoscalers for the same Deployment. Neither scaling mechanism supplies execution ownership or crash recovery.
+- There is no scheduler-service today. Delayed/cron scheduling can follow reliable job execution.
+
+See [requirements and scope](REQUIREMENTS.md) and [the implementation backlog](../TODO.md).

@@ -113,14 +113,18 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
                       └────────────┘  └────────────────────┘
 ```
 
-### Data flow
+### Current data flow
 
 1. Browser calls `POST /jobs` on the API service.
-2. API service writes the job to PostgreSQL (`status=pending`) and publishes to the `jobs` Redis stream.
-3. Worker service consumes from the `jobs` stream (consumer group `workers`). It updates Postgres to `running`, executes the job, then updates to `completed` or increments `retry_count` and re-queues.
-4. When all retries are exhausted, the worker marks the job `failed`, stores `error_message`, and publishes to the `jobs:dlq` stream.
-5. Notifier service consumes `jobs:dlq` and fires the callback URL (if provided) via HTTP POST.
-6. KEDA watches the `jobs` stream pending entry count and scales the worker Deployment between 1 and 5 replicas.
+2. API service writes the job to PostgreSQL (`status=pending`), then independently publishes a full job snapshot to the `jobs` Redis stream. A failed Redis publication is logged, but the API still returns 201.
+3. Workers wait on `XREADGROUP` for new entries in the `workers` consumer group. They execute the Redis snapshot without first reading or claiming the PostgreSQL row. The executor does not currently set `running`.
+4. Each received entry starts an execution goroutine; there is no bounded pool or wait for a free execution slot. After execution, the worker updates PostgreSQL and immediately requeues failures until retries are exhausted.
+5. Exhausted failures are written to `jobs:dlq`; the notifier attempts failure callbacks. Successful jobs have no callback today. Worker XACK clears pending-delivery tracking, not the stream entry itself, and can currently happen even after a failed database/publication operation.
+6. KEDA configuration watches pending entries and targets 1–5 worker replicas. Consumer groups track abandoned entries, but this implementation has no reclaim loop.
+
+Workers do **not** poll PostgreSQL for unfinished jobs. PostgreSQL stores job records; Redis delivers work. Consequently, a job that never reaches Redis can remain pending indefinitely.
+
+The proposed first reliability milestone is a **transactional outbox plus atomic worker claims**: commit the job and publication event together, retry dispatch from PostgreSQL, and claim the current job attempt before executing it. This is not implemented yet. See [Architecture and job delivery](docs/ARCHITECTURE.md) for the current/proposed flows and the alternative of a PostgreSQL-only queue.
 
 ### Services
 
