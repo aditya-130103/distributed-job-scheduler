@@ -16,6 +16,14 @@ Implemented design: [Architecture and job delivery](docs/ARCHITECTURE.md). Worke
 
 Lifecycle logging and support visibility follow-ups: [Support logging](docs/SUPPORT-LOGGING.md).
 
+Next P0 design: [team access and application authentication](docs/TEAM-ACCESS-DESIGN.md), proposed and not yet implemented.
+
+- [ ] Add team/application ownership, user memberships, application keys, and an explicit legacy-job migration
+- [ ] Authenticate and scope every job/notification query and mutation; test cross-team and cross-application denial
+- [ ] Add OIDC user sessions and team-role authorization with operator-managed membership provisioning
+- [ ] Integrate login, team/application selectors, scoped summaries/pagination, and stale-request handling into the dashboard
+- [ ] Validate credential rotation, membership removal, and coordinated auth rollout; finish shell/destination restrictions before shared hosting
+
 - [x] Implement [delivery-aware reconciliation](docs/REDIS-RECOVERY-DESIGN.md): receipt/version metadata, fair reservations, bounded Redis checks, conditional same-attempt repair
 - [x] Restore consumer groups at 0 and recover abandoned deliveries only while PostgreSQL still says pending
 - [x] Test lost messages, healthy backlog, unknown state, concurrent inspections, claim/cancellation races, stale observations, and an actual disposable Redis restart
@@ -23,7 +31,8 @@ Lifecycle logging and support visibility follow-ups: [Support logging](docs/SUPP
 - [x] Test worker crash and pause/resume during Redis outage; verify repeated HTTP calls use a stable receiver idempotency key
 - [x] Define/test receipt bootstrap for legacy published events; same event/attempt, normal worker duplicate guards
 - [ ] Define safe Redis/outbox retention and cleanup of old PEL remnants/tombstones
-- [ ] Persist webhook deliveries and bound notifier concurrency/retries/shutdown
+- [x] [Durable completion/failure webhooks](docs/WEBHOOK-DELIVERY.md): atomic notification creation, bounded sends, persisted retries/attempts, crash recovery, inspection and exhausted-delivery replay
+- [ ] Sign webhooks, authorize destinations/replay, add per-destination limits and safe delivery-history retention
 - [ ] Add delayed job retries, explicit zero-retry submission semantics, and attempt history
 - [ ] Test KEDA scale-up/down under load with bounded execution slots and recovery
 - [ ] Define workload and latency/recovery objectives; benchmark sustained load, bursts, and replica scaling before claiming heavy-load capacity

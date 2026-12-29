@@ -2,102 +2,242 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
-	"strings"
+	"math/rand/v2"
+	"net/http"
+	"os"
+	"strconv"
+	"sync"
 	"time"
 
-	redis "github.com/redis/go-redis/v9"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func getString(m map[string]interface{}, key string) string {
-	if v, ok := m[key].(string); ok {
-		return v
-	}
-	return ""
+type notifierConfig struct {
+	Concurrency   int
+	Poll, Timeout time.Duration
 }
 
-func notifyJob(values map[string]interface{}, callbackURL string, messageID string) {
-	logger := slog.With("job_id", getString(values, "id"), "event_id", getString(values, "event_id"), "message_id", messageID)
-	payload := WebhookPayload{
-		JobID:      getString(values, "id"),
-		Type:       getString(values, "type"),
-		Status:     "failed",
-		Error:      getString(values, "error"),
-		RetryCount: getString(values, "retry_count"),
-		FailedAt:   getString(values, "failed_at"),
+func loadNotifierConfig() (notifierConfig, error) {
+	c := notifierConfig{Concurrency: 8, Poll: time.Second, Timeout: 10 * time.Second}
+	for _, setting := range []struct {
+		name string
+		max  int
+		set  func(int)
+	}{
+		{"NOTIFIER_CONCURRENCY", 64, func(n int) { c.Concurrency = n }},
+		{"NOTIFIER_POLL_INTERVAL_SECONDS", 60, func(n int) { c.Poll = time.Duration(n) * time.Second }},
+		{"WEBHOOK_TIMEOUT_SECONDS", 60, func(n int) { c.Timeout = time.Duration(n) * time.Second }},
+	} {
+		if raw := os.Getenv(setting.name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > setting.max {
+				return c, fmt.Errorf("%s must be between 1 and %d", setting.name, setting.max)
+			}
+			setting.set(n)
+		}
 	}
-
-	err := sendWebhookWithRetry(callbackURL, payload)
-	if err != nil {
-		logger.Error("callback.delivery_abandoned", "error", logError(err), "durable_retry", false)
-	}
-
-	if ackErr := redisClient.XAck(context.Background(), "jobs:dlq", "notifiers", messageID).Err(); ackErr != nil {
-		logger.Error("dlq.ack_failed", "error", logError(ackErr), "callback_delivered", err == nil)
-	} else {
-		logger.Info("dlq.acknowledged", "callback_delivered", err == nil)
-	}
+	return c, nil
 }
 
-func ensureConsumerGroup(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+type notification struct {
+	ID, JobID, URL, Token        string
+	Payload                      []byte
+	Attempt, MaxAttempts, Replay int
+	SendUntil                    time.Time
+}
+
+type notifier struct {
+	db     *pgxpool.Pool
+	client *http.Client
+	config notifierConfig
+}
+
+func retryDelay(attempt int) time.Duration {
+	capDelay := 5 * time.Second
+	for i := 1; i < attempt && capDelay < 5*time.Minute; i++ {
+		capDelay *= 2
+	}
+	if capDelay > 5*time.Minute {
+		capDelay = 5 * time.Minute
+	}
+	return capDelay/2 + time.Duration(rand.Int64N(int64(capDelay/2)+1))
+}
+
+// One row per free slot. next_attempt_at also indexes expired claims.
+func (n *notifier) claim(ctx context.Context) (*notification, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	err := redisClient.XGroupCreateMkStream(ctx, "jobs:dlq", "notifiers", "0").Err()
-	if err != nil && strings.HasPrefix(err.Error(), "BUSYGROUP") {
-		return nil
+	tx, err := n.db.Begin(ctx)
+	if err != nil {
+		return nil, false, err
 	}
-	if err == nil {
-		slog.Warn("stream.group_created", "stream", "jobs:dlq", "group", "notifiers", "start_id", "0")
+	defer tx.Rollback(ctx)
+	var d notification
+	var status string
+	err = tx.QueryRow(ctx, `SELECT id::text,job_id::text,callback_url,
+		payload || jsonb_build_object('event_id',id::text),attempt_count,max_attempts,replay_count,status
+		FROM webhook_deliveries
+		WHERE status IN ('pending','in_flight') AND next_attempt_at<=statement_timestamp()
+		  AND (status='pending' OR claim_until<=statement_timestamp())
+		ORDER BY next_attempt_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`).
+		Scan(&d.ID, &d.JobID, &d.URL, &d.Payload, &d.Attempt, &d.MaxAttempts, &d.Replay, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
 	}
-	return err
+	if err != nil {
+		return nil, false, err
+	}
+	if status == "in_flight" {
+		_, err = tx.Exec(ctx, `UPDATE webhook_attempts SET status='unknown',error='claim_expired',finished_at=clock_timestamp()
+			WHERE delivery_id=$1 AND replay_count=$2 AND attempt=$3 AND status='in_flight'`, d.ID, d.Replay, d.Attempt)
+		if err != nil {
+			return nil, false, err
+		}
+		recoveredStatus := "pending"
+		if d.Attempt >= d.MaxAttempts {
+			recoveredStatus = "exhausted"
+		}
+		_, err = tx.Exec(ctx, `UPDATE webhook_deliveries SET status=$2,claim_token=NULL,claim_until=NULL,
+			last_error='claim_expired',last_http_status=NULL,updated_at=clock_timestamp(),
+			next_attempt_at=clock_timestamp()+($3 * interval '1 millisecond') WHERE id=$1`,
+			d.ID, recoveredStatus, retryDelay(d.Attempt).Milliseconds())
+		if err != nil {
+			return nil, false, err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return nil, false, err
+		}
+		slog.Warn("callback.claim_recovered", "event_id", d.ID, "job_id", d.JobID, "callback_attempt", d.Attempt, "status", recoveredStatus)
+		if recoveredStatus == "exhausted" {
+			webhooksFailedTotal.Inc()
+		}
+		return nil, true, nil
+	}
+	if d.Attempt >= d.MaxAttempts {
+		return nil, false, fmt.Errorf("pending notification has exhausted budget")
+	}
+	// The local send deadline includes commit time and is shorter than the
+	// database lease. Do not begin HTTP after this deadline.
+	d.SendUntil = time.Now().Add(n.config.Timeout)
+	err = tx.QueryRow(ctx, `UPDATE webhook_deliveries SET status='in_flight',attempt_count=attempt_count+1,
+		claim_token=gen_random_uuid(),claim_until=clock_timestamp()+($2 * interval '1 millisecond'),
+		next_attempt_at=clock_timestamp()+($2 * interval '1 millisecond'),updated_at=clock_timestamp()
+		WHERE id=$1 RETURNING claim_token::text,attempt_count`, d.ID, (n.config.Timeout+15*time.Second).Milliseconds()).Scan(&d.Token, &d.Attempt)
+	if err != nil {
+		return nil, false, err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO webhook_attempts (delivery_id,replay_count,attempt,status) VALUES ($1,$2,$3,'in_flight')`, d.ID, d.Replay, d.Attempt)
+	if err != nil {
+		return nil, false, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return nil, false, err
+	}
+	return &d, true, nil
 }
 
-func consumeDLQ(ctx context.Context, consumerName string) {
-	for ctx.Err() == nil {
-		streams, err := redisClient.XReadGroup(ctx, &redis.XReadGroupArgs{
-			Group:    "notifiers",
-			Consumer: consumerName,
-			Streams:  []string{"jobs:dlq", ">"},
-			Block:    time.Second,
-			Count:    1,
-		}).Result()
-		if ctx.Err() != nil {
-			return
-		}
-		if err == redis.Nil {
-			continue
-		}
-		if err != nil {
-			slog.Error("stream.read_failed", "stream", "jobs:dlq", "consumer", consumerName, "error", logError(err))
-			if strings.HasPrefix(err.Error(), "NOGROUP") {
-				if restoreErr := ensureConsumerGroup(ctx); restoreErr != nil {
-					slog.Warn("stream.group_restore_failed", "stream", "jobs:dlq", "error", logError(restoreErr))
-				}
+func (n *notifier) finish(ctx context.Context, d notification, result webhookResult) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	status, attemptStatus := "delivered", "delivered"
+	delay := time.Duration(0)
+	if result.Error != "" {
+		status, attemptStatus = "exhausted", "exhausted"
+		if result.Retry && d.Attempt < d.MaxAttempts {
+			status, attemptStatus = "pending", "retry"
+			delay = retryDelay(d.Attempt)
+			if result.RetryAfter > delay {
+				delay = result.RetryAfter
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
-			}
-			continue
 		}
+	}
+	tx, err := n.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// Lock, then check expiry with database time; a paused writer cannot
+	// finalize after recovery or replay changed ownership.
+	var id string
+	if err = tx.QueryRow(ctx, "SELECT id::text FROM webhook_deliveries WHERE id=$1 FOR UPDATE", d.ID).Scan(&id); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE webhook_deliveries SET status=$3,claim_token=NULL,claim_until=NULL,
+		last_error=NULLIF($4,''),last_http_status=NULLIF($5,0),updated_at=clock_timestamp(),
+		delivered_at=CASE WHEN $3='delivered' THEN clock_timestamp() ELSE NULL END,
+		next_attempt_at=clock_timestamp()+($6 * interval '1 millisecond')
+		WHERE id=$1 AND claim_token=$2 AND status='in_flight' AND claim_until>clock_timestamp()`,
+		d.ID, d.Token, status, result.Error, result.Status, delay.Milliseconds())
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("notification ownership lost")
+	}
+	tag, err = tx.Exec(ctx, `UPDATE webhook_attempts SET status=$4,http_status=NULLIF($5,0),error=NULLIF($6,''),finished_at=clock_timestamp()
+		WHERE delivery_id=$1 AND replay_count=$2 AND attempt=$3 AND status='in_flight'`,
+		d.ID, d.Replay, d.Attempt, attemptStatus, result.Status, result.Error)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return errors.New("notification attempt missing")
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return err
+	}
+	if status == "delivered" {
+		webhooksSentTotal.Inc()
+	}
+	if status == "exhausted" {
+		webhooksFailedTotal.Inc()
+	}
+	slog.Info("callback.outcome_committed", "event_id", d.ID, "job_id", d.JobID, "callback_attempt", d.Attempt,
+		"replay_count", d.Replay, "status", status, "http_status", result.Status, "reason", result.Error, "retry_delay_ms", delay.Milliseconds())
+	return nil
+}
 
-		for _, stream := range streams {
-			for _, message := range stream.Messages {
-				logger := slog.With("job_id", getString(message.Values, "id"), "event_id", getString(message.Values, "event_id"), "message_id", message.ID)
-				logger.Info("dlq.received", "consumer", consumerName)
-				callbackURL := getString(message.Values, "callback_url")
-				if callbackURL == "" {
-					logger.Info("callback.skipped", "reason", "no_callback_configured")
-					if err := redisClient.XAck(context.Background(), "jobs:dlq", "notifiers", message.ID).Err(); err != nil {
-						logger.Error("dlq.ack_failed", "error", logError(err))
-					} else {
-						logger.Info("dlq.acknowledged", "callback_delivered", false)
-					}
+func (n *notifier) processOne(ctx context.Context) (bool, error) {
+	d, worked, err := n.claim(ctx)
+	if err != nil || d == nil {
+		return worked, err
+	}
+	slog.Info("callback.started", "event_id", d.ID, "job_id", d.JobID, "callback_attempt", d.Attempt, "replay_count", d.Replay)
+	sendCtx, cancel := context.WithDeadline(ctx, d.SendUntil)
+	result := sendWebhook(sendCtx, n.client, *d)
+	cancel()
+	// Finish even on shutdown; a failed persistence attempt leaves the lease
+	// recoverable and the external effect potentially repeated.
+	return true, n.finish(context.Background(), *d, result)
+}
+
+func (n *notifier) run(ctx context.Context) {
+	var slots sync.WaitGroup
+	for i := 0; i < n.config.Concurrency; i++ {
+		slots.Add(1)
+		go func() {
+			defer slots.Done()
+			for ctx.Err() == nil {
+				worked, err := n.processOne(ctx)
+				if err != nil {
+					slog.Error("callback.processing_failed", "error", logError(err))
+				}
+				if worked && err == nil {
 					continue
 				}
-				go notifyJob(message.Values, callbackURL, message.ID)
+				timer := time.NewTimer(n.config.Poll + time.Duration(rand.Int64N(int64(n.config.Poll/5)+1)))
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
 			}
-		}
+		}()
 	}
+	slots.Wait()
 }

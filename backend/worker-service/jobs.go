@@ -106,5 +106,18 @@ func (runner *jobRunner) finishJob(ctx context.Context, job Job, execErr error) 
 	if err != nil {
 		return err
 	}
+	if status == "completed" || status == "failed" {
+		// Snapshot the notification atomically with the terminal outcome.
+		_, err = tx.Exec(ctx, `INSERT INTO webhook_deliveries (job_id,callback_url,payload)
+			SELECT id,callback_url,jsonb_strip_nulls(jsonb_build_object(
+			  'job_id',id::text,'type',type,'status',status,'error',COALESCE(error_message,''),
+			  'retry_count',retry_count::text,
+			  'occurred_at',to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+			  'failed_at',CASE WHEN status='failed' THEN to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') END))
+			FROM jobs WHERE id=$1 AND COALESCE(callback_url,'')<>''`, job.ID)
+		if err != nil {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }

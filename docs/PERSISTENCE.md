@@ -67,7 +67,7 @@ Copying `dump.rdb` next to an existing AOF does not restore it: Redis prefers AO
 3. Run `redis-cli CONFIG SET appendonly yes`. Wait until `INFO persistence` reports `aof_enabled:1`, `aof_rewrite_in_progress:0`, `aof_rewrite_scheduled:0`, `aof_last_bgrewrite_status:ok`, and `aof_last_write_status:ok`. Check Redis logs for errors.
 4. Restore the committed startup args (`appendonly yes`, `appendfsync everysec`, `save ""`) and restart again. Recheck streams/groups before resuming clients. Do not leave the temporary persistence override in use.
 
-Redis 7 AOF can span multiple files under `/data/appendonlydir`. An offline AOF backup must preserve the complete directory and manifest from a stopped Redis; copying one active AOF file is not a safe backup. An intentional empty-Redis restart relies on pending-job reconciliation and execution leases. It is not a complete notification restore: callbacks and historical terminal/DLQ deliveries still have recovery gaps.
+Redis 7 AOF can span multiple files under `/data/appendonlydir`. An offline AOF backup must preserve the complete directory and manifest from a stopped Redis; copying one active AOF file is not a safe backup. An intentional empty-Redis restart relies on pending-job reconciliation and execution leases. New notifications recover from PostgreSQL delivery records independently of Redis; historical terminal/DLQ callbacks without such records still need manual handling. See [notification rollout](WEBHOOK-DELIVERY.md).
 
 ## PostgreSQL backup and restore drill
 

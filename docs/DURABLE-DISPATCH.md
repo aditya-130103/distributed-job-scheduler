@@ -1,6 +1,6 @@
 # Durable dispatch: validation, rollout, and operating limits
 
-Migration 000003 adds job_outbox and jobs.execution_token. Migration 000004 adds delivery inspection; 000005 adds execution leases and their recovery index. See [architecture](ARCHITECTURE.md) and [worker recovery](WORKER-RECOVERY-DESIGN.md).
+Migration 000003 adds job_outbox and jobs.execution_token. Migration 000004 adds delivery inspection; 000005 adds execution leases and their recovery index. Migration 000006 adds durable notification deliveries/attempts. See [architecture](ARCHITECTURE.md), [worker recovery](WORKER-RECOVERY-DESIGN.md), and [notification rollout](WEBHOOK-DELIVERY.md).
 
 The [Redis recovery design](REDIS-RECOVERY-DESIGN.md) explains the implemented inspection loop, fair scheduling, conditional repair, compatibility, and tradeoffs.
 
@@ -34,7 +34,7 @@ Coverage includes:
 - Cancellation versus claim arbitration, HTTP status/deadline handling, bounded worker slots, and graceful draining of active work.
 - Published entry/stream loss, healthy backlog beyond the inspection batch, recent/abandoned/untracked deliveries, unknown Redis state, legacy receipt bootstrap, and reused message IDs.
 - Ineligible-state exclusions, stale inspections after claim/cancellation/new publication, concurrent reservations, and expired-inspector fencing.
-- Runtime worker/notifier recovery after stream/group deletion without restarting the consumer; notifier coverage is consumption recovery, not callback durability.
+- Runtime worker recovery after stream/group deletion without restarting the consumer. The old notifier Redis-consumption test is superseded by PostgreSQL notification claim/retry/recovery tests.
 - Execution-lease renewal/expiry, rejection after lock waiting, completion versus recovery arbitration, bounded concurrent recovery, atomic retry/DLQ insertion, and Redis-down publication of recovered attempts.
 - Local cancellation after renewal uncertainty, task-deadline caps, metadata migration/rollback, and stable HTTP idempotency keys across retries.
 
@@ -61,11 +61,11 @@ For a simpler stream-loss check, pause/disconnect the worker as above, wait for 
 For a deployment already using the outbox, follow the coordinated lease upgrade below as well. Older workers must finish or stop before automatic lease recovery is enabled.
 
 1. Back up PostgreSQL and inspect existing pending work. Pause submissions and let old workers finish active executions before stopping the old API/workers. Old workers did not implement safe claims or reliable shutdown; do not assume an old running job is safe to replay.
-2. Build the updated API, worker, notifier, and migration images. Apply migrations through 000005 before starting new application binaries. Reapplying all migrations is safe: ErrNoChange is treated as success.
+2. Build the updated API, worker, notifier, and migration images. Apply migrations through 000006 before starting new application binaries. Stop all old Redis notifiers and follow the [notification cutover](WEBHOOK-DELIVERY.md#upgrade-and-rollback). Reapplying all migrations is safe: ErrNoChange is treated as success.
 3. Start the updated API and workers together. The new publisher sends identifiers, which old workers cannot execute correctly. Do not perform a mixed old/new rolling deployment for this protocol change.
 4. Observe outbox backlog, recovery metrics, and job transitions. New workers understand legacy retry_count snapshots but load PostgreSQL payloads. Published current pending attempts without a receipt receive a guarded bootstrap replay after grace. Jobs without a matching outbox event are not backfilled automatically. Running jobs with valid lease metadata have execution recovery; legacy unleased running rows and terminal/malformed PEL remnants require separate handling.
 
-Migration 000004 is additive to 000003 and leaves the message envelope unchanged. Upgrade all publishers to establish receipts; older publishers may leave NULL receipts that require bootstrap replay. The current binaries also require 000005 and the coordinated worker upgrade below. Before rolling back receipt metadata, stop all binaries that reference it. Indexes are created normally, so plan a migration window for a large active jobs table rather than assuming online index builds.
+Migration 000004 is additive to 000003 and leaves the message envelope unchanged. Upgrade all publishers to establish receipts; older publishers may leave NULL receipts that require bootstrap replay. The current binaries also require 000005/000006 and the coordinated worker/notifier upgrades. Before rolling back receipt metadata, stop all binaries that reference it. Indexes are created normally, so plan a migration window for a large active jobs table rather than assuming online index builds.
 
 For the 000005 lease upgrade, drain/stop older workers, apply the migration, then start the updated API/workers. Mixed workers with and without lease checks are unsupported. Existing running rows get NULL lease metadata and are not automatically retried. Inspect these before deciding how to resolve them:
 
@@ -105,7 +105,7 @@ These commands are not a backup or an automatic reconciliation procedure. Compos
 | EXECUTION_RECOVERY_INTERVAL_SECONDS | 5 | Range 1–300, plus jitter; API checks expired running leases |
 | EXECUTION_RECOVERY_BATCH_SIZE | 32 | Range 1–256; expired executions per five-second recovery pass |
 
-Publication batch/lease settings remain code constants. Recovery settings are parsed at startup, validated, and passed through both Compose definitions. The API requires PostgreSQL at startup; Redis outages affect dispatch/inspection rather than acceptance. Worker/notifier startup requires Redis; running consumers recreate missing groups at 0 and retry reads with backoff.
+Publication batch/lease settings remain code constants. Recovery settings are parsed at startup, validated, and passed through both Compose definitions. The API requires PostgreSQL at startup; Redis outages affect dispatch/inspection rather than acceptance. Worker startup requires Redis; running workers recreate missing groups at 0 and retry reads with backoff. Notifier startup now requires PostgreSQL, with no Redis dependency. Notification settings and upgrade constraints are in [the webhook guide](WEBHOOK-DELIVERY.md).
 
 ## Observe dispatch
 
@@ -129,7 +129,7 @@ The KEDA Redis Streams trigger uses consumer-group lag (lagCount) instead of pen
 
 ## What still needs manual investigation
 
-Leased running jobs left by a dead worker or failed outcome write are recovered after expiry, subject to the execution retry budget. Unleased legacy running rows require manual investigation. Determine whether external effects happened before manually replaying them. Missing outbox obligations, lost callbacks, and cleanup of old stream/PEL history still require separate policies.
+Leased running jobs left by a dead worker or failed outcome write are recovered after expiry, subject to the execution retry budget. Unleased legacy running rows require manual investigation. Determine whether external effects happened before manually replaying them. Missing outbox obligations, historical callbacks without delivery records, and cleanup of old stream/PEL history still require separate policies.
 
 ## Manual worker crash and Redis outage experiment
 
@@ -148,4 +148,4 @@ Recorded SIGKILL result on 2026-12-29: retry committed while Redis was down in 6
 
 The SIGSTOP/SIGCONT variant also passed: retry committed after 7.12 seconds, completed state remained intact after the original worker resumed and detected lease loss, and the receiver recorded two invocations/one effect.
 
-This milestone does not provide tenant authentication, shell sandboxing, durable callback delivery, exactly-once external effects, or automatic recovery of all accepted work. It establishes atomic acceptance, retryable publication, and guarded execution transitions for the next changes to build on.
+This milestone does not provide tenant authentication, shell sandboxing, signed callbacks, exactly-once external effects, or automatic recovery of all accepted work. It establishes atomic acceptance, retryable publication, and guarded execution transitions for the next changes to build on.

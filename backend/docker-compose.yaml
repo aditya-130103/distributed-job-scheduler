@@ -82,10 +82,19 @@ services:
     build:
       context: ./notifier-service
     environment:
-      REDIS_HOST: redis
-      REDIS_PORT: ${REDIS_PORT}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      DB_HOST: postgres
+      DB_PORT: ${DB_PORT}
+      NOTIFIER_CONCURRENCY: ${NOTIFIER_CONCURRENCY:-8}
+      NOTIFIER_POLL_INTERVAL_SECONDS: ${NOTIFIER_POLL_INTERVAL_SECONDS:-1}
+      WEBHOOK_TIMEOUT_SECONDS: ${WEBHOOK_TIMEOUT_SECONDS:-10}
     depends_on:
-      - redis
+      postgres:
+        condition: service_healthy
+      db:
+        condition: service_completed_successfully
 
 volumes:
   postgres-data:

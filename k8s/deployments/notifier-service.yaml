@@ -17,16 +17,37 @@ spec:
           image: notifier-service:v1
           imagePullPolicy: Never
           env:
-            - name: REDIS_HOST
+            - name: DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_USER
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: db-secret
+                  key: DB_PASSWORD
+            - name: DB_NAME
               valueFrom:
                 configMapKeyRef:
                   name: app-config
-                  key: REDIS_HOST
-            - name: REDIS_PORT
+                  key: DB_NAME
+            - name: DB_HOST
               valueFrom:
                 configMapKeyRef:
                   name: app-config
-                  key: REDIS_PORT
+                  key: DB_HOST
+            - name: DB_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: DB_PORT
+            - name: NOTIFIER_CONCURRENCY
+              value: "8"
+            - name: NOTIFIER_POLL_INTERVAL_SECONDS
+              value: "1"
+            - name: WEBHOOK_TIMEOUT_SECONDS
+              value: "10"
           resources:
             requests:
               cpu: 50m

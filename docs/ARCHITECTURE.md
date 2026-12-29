@@ -1,6 +1,6 @@
 # Architecture and job delivery
 
-Updated 2026-12-29. Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004; execution leases and interrupted-worker recovery use 000005.
+Updated 2026-12-29. Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004; execution leases and interrupted-worker recovery use 000005; durable notifications use 000006.
 
 ## How to revise this design
 
@@ -14,6 +14,7 @@ Read this document for what the system currently does and why. Then read the [Re
 | Structured lifecycle logging | Implemented for API, worker, and notifier | Correlated stdout events, request IDs, and support triage guide |
 | Delivery-aware Redis reconciliation and consumer-group restoration | Implemented, migration 000004 | Real PostgreSQL/Redis tests, race/vet checks, and process-level Redis-loss experiment |
 | Worker leases/heartbeats and recovery of running work | Implemented for leased executions, migration 000005 | Integration/race tests and actual worker crash/pause during Redis outage; receiver deduplication remains necessary |
+| Durable completion/failure callbacks | Implemented, migration 000006 | Atomic notification creation, PostgreSQL claims/retries, inspect/replay API; [design and tests](WEBHOOK-DELIVERY.md) |
 | Heavy-load capacity and live Kubernetes scaling | Not established | Agree on workload and performance targets, then benchmark |
 
 For behavioral or architectural changes, discuss the problem, options, proposed choice, tradeoffs, and validation first. A design question is not an instruction to edit runtime code. Keep documentation current when the design is agreed, and implement when implementation is requested. Record proposals as proposals rather than presenting them as working guarantees.
@@ -56,6 +57,9 @@ flowchart LR
     DB -->|Reserve current pending attempts| Recovery[Recovery loop inside API]
     Recovery -->|Inspect receipt and group| Redis
     Recovery -->|Recheck and rearm lost delivery| DB
+    DB -->|Claim due terminal notifications| Notifier
+    Notifier -->|HTTP POST with stable event ID| Receiver
+    Notifier -->|Persist result or retry time| DB
 ```
 
 ## Submission and publication
@@ -116,7 +120,7 @@ The sequence shows one possible ordering after commit. Dispatch may happen befor
 
 A dispatcher that stops before confirmation can leave events claimed for up to 60 seconds. Another dispatcher retries after expiry. A slow dispatcher can overlap with a replacement after expiry; duplicate publication is allowed and workers must handle it. The outbox uniqueness constraint is on `(job_id, attempt, topic)`.
 
-The message envelope contains `event_id`, `id` (job ID), `attempt`, and `schema_version=1`. Failure events also contain the notifier's callback/error fields. Job execution data is loaded from PostgreSQL rather than copied from Redis.
+The message envelope contains `event_id`, `id` (job ID), `attempt`, and `schema_version=1`. Failure events retain callback/error fields for history; the notifier sends from webhook_deliveries. Job execution data is loaded from PostgreSQL rather than copied from Redis.
 
 The selection portion of the atomic claim statement is:
 
@@ -170,15 +174,15 @@ Claims also persist worker identity, lease expiry, and execution deadline. [Hear
 
 | Outcome | Atomic PostgreSQL transaction |
 |---|---|
-| Success | Mark completed, clear ownership/error |
+| Success | Mark completed, clear ownership/error, and insert a webhook delivery if configured |
 | Retryable failure with retries left | Increment retry_count, return to pending, and insert the next jobs outbox event |
-| Exhausted failure | Mark failed and insert a jobs:dlq outbox event with callback/error details |
+| Exhausted failure | Mark failed, insert a jobs:dlq outbox event, and insert a webhook delivery if configured |
 
 The worker acknowledges the original Redis delivery only after this transaction commits. A failed transaction leaves ownership/status and the delivery visible for recovery. A duplicate terminal delivery can be acknowledged without rerunning the external action. Legitimate retries use a new attempt identity.
 
 PUT edits are restricted to payload/settings before the first execution. Status and retry_count cannot be changed through PUT. Cancellation is a conditional pending-to-cancelled update, so cancellation and claiming have one winner. Conflicting mutations return 409.
 
-The [execution reaper](../backend/api-service/execution_recovery.go) runs independently of pending-delivery inspection. It locks expired running leases in bounded batches and atomically commits the next pending attempt plus an outbox event, or exhausted failure plus a DLQ event. It uses no Redis calls, so retries remain durable during Redis outages. This consumes an execution retry; restoring a lost pending delivery does not. See [the full protocol and failure diagram](WORKER-RECOVERY-DESIGN.md).
+The [execution reaper](../backend/api-service/execution_recovery.go) runs independently of pending-delivery inspection. It locks expired running leases in bounded batches and atomically commits the next pending attempt plus an outbox event, or exhausted failure plus a DLQ event and configured webhook delivery. It uses no Redis calls, so retries remain durable during Redis outages. This consumes an execution retry; restoring a lost pending delivery does not. See [the full protocol and failure diagram](WORKER-RECOVERY-DESIGN.md).
 
 ## Capacity, deadlines, and shutdown
 
@@ -225,9 +229,9 @@ This provides at-least-once publication and conditional execution ownership, not
 The following are not solved by this milestone:
 
 - Legacy running rows without lease metadata: require manual investigation. General PEL cleanup and durable attempt history remain separate from execution recovery.
-- Recovery of already-published DLQ callbacks after Redis loss remains unimplemented. Current pending execution deliveries are covered by the reconciler; running/terminal jobs are deliberately excluded.
+- Redis reconciliation covers current pending executions, not historical terminal/DLQ records. New notifications have independent PostgreSQL recovery; historical callbacks without delivery records are not automatically imported.
 - A database crash without durable storage/backups: an outbox cannot replace persistent volumes and restore testing.
-- Reliable webhook recovery: the notifier still attempts failure callbacks in memory and acknowledges after its retry loop, including exhausted delivery failure. Success callbacks, signed event IDs, and delivery persistence remain planned.
+- [Reliable webhook delivery](WEBHOOK-DELIVERY.md) persists completed/failed notification obligations, attempts, retry times, and fenced claims. Signing, historical callback import, and destination authorization remain separate work.
 - Tenant authentication, safe public execution, delayed job retries/cron, and server-side pagination remain planned. Lag-based autoscaling is configured but still needs live validation.
 
 KEDA now targets unread consumer-group lag with Redis 7's lagCount metric. Pending entries are bounded by worker slots and would understate waiting work. Configuration compatibility is checked, but live scale-up/down still needs testing. Do not run the standalone CPU HPA and KEDA's HPA against the same Deployment simultaneously.
@@ -241,7 +245,7 @@ KEDA now targets unread consumer-group lag with Redis 7's lagCount metric. Pendi
 | Message disappears before publication is recorded | Unpublished event remains retryable | Existing dispatcher handles it after backoff/claim expiry |
 | Message disappears after published_at is set, job still pending | Reconciler inspects receipt, rechecks attempt, and rearms the same event | Recovery latency depends on grace, backlog, polling, and dependency health |
 | Worker has already claimed the job | Surviving worker renews its database lease; expired ownership produces retry/failure through the outbox | External effects require receiver idempotency; legacy unleased rows are excluded |
-| Consumer group disappears | Running consumers restore it at 0; retained history can replay | Replay cost; notifier callbacks do not yet have durable deduplication |
+| Worker consumer group disappears | Workers restore it at 0; retained history can replay | Replay costs reads/claims; notifier now uses PostgreSQL and does not consume Redis |
 
 Compose now uses named volumes; Kubernetes uses single-replica PostgreSQL/Redis StatefulSets with retained PVCs. Redis enables AOF with an every-second fsync policy. Persistence reduces loss risk but does not replace reconciliation, off-host backups, or restore testing. An outbox cannot protect data lost from the authoritative database. These development stores are not HA, and kind local storage remains tied to node/cluster lifetime. See the [storage and cutover guide](PERSISTENCE.md) and [recovery design](REDIS-RECOVERY-DESIGN.md).
 

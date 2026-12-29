@@ -17,11 +17,14 @@ Build a durable background-job service for Go applications: accept work asynchro
 - [x] Bound worker concurrency, enforce HTTP/direct-subprocess deadlines, and drain active jobs for a bounded shutdown interval.
 - [x] Add race-enabled PostgreSQL/Redis integration tests and a required-fixture CI target.
 - [x] Persist delivery receipts; inspect current pending attempts fairly and repair missing/abandoned deliveries without consuming execution retries.
-- [x] Fence stale inspectors and restore worker/notifier consumer groups at runtime; test stream/group loss and healthy backlog.
+- [x] Fence stale inspectors and restore worker consumer groups at runtime; test stream/group loss and healthy backlog.
 - [x] Claim per-execution leases, renew ownership, reject expired outcomes, and recover interrupted attempts through the outbox during Redis outages.
 - [x] Bound execution recovery by retry budget; test crash/pause/resume and send stable HTTP idempotency keys for receiver deduplication.
 - [x] Configure named Compose volumes and retained Kubernetes PVCs for both stores, Redis AOF, store startup/readiness checks, and a [backup/cutover/restore runbook](PERSISTENCE.md).
 - [x] Validate store recreation and crash/recreation with disposable Compose volumes; restore matching job/outbox records from a PostgreSQL dump. Kubernetes schemas pass; live PVC replacement is still untested.
+
+- [x] Commit completion/failure notification obligations with terminal outcomes; persist bounded callback attempts, retry timing, expired-claim recovery, and stable event IDs.
+- [x] Inspect notification status/history and replay exhausted deliveries without rerunning jobs. See [notification design](WEBHOOK-DELIVERY.md).
 
 ## Current service contracts
 
@@ -30,11 +33,11 @@ Build a durable background-job service for Go applications: accept work asynchro
 | API | Submit/list/read/edit/cancel jobs; transactional submission; embedded dispatcher, pending-delivery inspection, and expired-execution recovery |
 | Worker | Read Redis identifiers, claim current PostgreSQL attempt, execute noop/HTTP GET/shell, commit outcome before acknowledgement |
 | Retry/DLQ | Immediate job retries published through outbox; exhausted failures create jobs:dlq events |
-| Notifier | Failure-only callbacks with a limited in-memory retry loop; durable notification recovery remains incomplete |
+| Notifier | Poll due PostgreSQL notifications; bounded HTTP sends, durable backoff, fenced claim recovery, delivery history, and controlled replay |
 | Dashboard | Submission, job views, cancellation, periodic HTTP polling |
 | Deployment | Compose named volumes; single-replica PostgreSQL/Redis StatefulSets with PVCs and Redis AOF; KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
 
-Workers receive Redis identifiers and claim/renew specific PostgreSQL executions. The API dispatcher polls unpublished events, delivery inspection checks published pending attempts, and execution recovery retries or fails expired running leases. Lost callbacks and legacy running rows without leases remain outside automatic recovery.
+Workers receive Redis identifiers and claim/renew specific PostgreSQL executions. The API dispatcher polls unpublished events, delivery inspection checks published pending attempts, and execution recovery retries or fails expired running leases. Legacy running rows without leases and historical callbacks lacking durable delivery records remain outside automatic recovery.
 
 ## Next reliability requirements
 
@@ -44,7 +47,7 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 - Benchmark the implemented [delivery-aware reconciliation](REDIS-RECOVERY-DESIGN.md). Old published/pending work is an inspection candidate, not proof of loss. Validate inspection cost, recovery latency, and query plans against realistic backlog.
 - General PEL/history cleanup beyond best-effort abandoned pre-claim cleanup; measure heartbeat/recovery cost and validate Kubernetes worker disruption.
 - Durable delayed job retries with jitter, explicit retryability policy, attempt history, and controlled manual replay. Publication backoff already exists; job retry backoff is a separate feature.
-- Bounded notifier concurrency and persisted completion/failure deliveries with signatures, stable event IDs, and receiver deduplication guidance.
+- Callback signing/secret management, outbound destination authorization, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery and stable IDs are implemented.
 - Validate Kubernetes PVC reuse after pod replacement; define backup/restore objectives and automate off-host backups and recurring restore drills. Configured volumes do not provide database HA or protection from losing kind nodes.
 - Safe stream/outbox retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
 - Authentication, tenant authorization, submission idempotency, per-type payload validation, and controlled outbound destinations. Public/shared deployments must not expose unrestricted shell execution.
@@ -52,7 +55,13 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 
 ## Application integration target
 
-A caller should submit a named task, receive a job ID, inspect state/results/attempts, cancel when permitted, and receive a signed terminal event. A Go client and registered-handler API can make this reusable outside the repository.
+### Proposed team access model — not implemented
+
+The [S01 implementation plan](TEAM-ACCESS-DESIGN.md) defines teams as tenants. A team owns multiple applications; users can belong to multiple teams and view all applications' jobs within an authorized team. The dashboard selects a team and optionally an application. Machine API keys remain scoped to one application. Backend membership/ownership checks must cover lists, totals, details, edits, cancellation, and notification inspection/replay. Human write roles and the login/provider integration are proposed in the plan; this repository does not yet enforce them.
+
+### Job and notification contract
+
+A caller should submit a named task, receive a job ID, inspect state/results/attempts, cancel when permitted, and receive a signed terminal event. Current completion/failure callbacks are durable but unsigned. A Go client and registered-handler API can make this reusable outside the repository.
 
 Current request example:
 
@@ -66,11 +75,11 @@ Current request example:
 }
 ```
 
-The HTTP task performs GET, sends Idempotency-Key=job_id across retries, and treats non-2xx as failure. The receiver must implement deduplication to avoid repeated effects. Deadlines are enforced; timeout 0 on creation selects the 30-second default. Creation still treats max_retries=0 as the default of three; distinguishing omitted versus explicit zero remains a follow-up API change. Callbacks are only for exhausted failures. Configurable method/headers/body support and success callbacks must not be inferred from this example.
+The HTTP task performs GET, sends Idempotency-Key=job_id across retries, and treats non-2xx as failure. The receiver must implement deduplication to avoid repeated effects. Deadlines are enforced; timeout 0 on creation selects the 30-second default. Creation still treats max_retries=0 as the default of three; distinguishing omitted versus explicit zero remains a follow-up API change. Callbacks cover completion and final failure when callback_url is configured. Callback Idempotency-Key is the notification event ID, distinct from the HTTP task job ID. Configurable task method/headers/body support remains pending.
 
 ## Deferred scope
 
-Pending-delivery recovery uses stored receipts, fenced inspection, bounded batches, and group restoration at 0. Running-execution recovery uses persisted leases and atomic retry/DLQ events. Initial settings need workload measurements. Legacy unleased executions, callback durability, and production-scale performance remain unresolved.
+Pending-delivery recovery uses stored receipts, fenced inspection, bounded batches, and group restoration at 0. Running-execution recovery uses persisted leases and atomic retry/DLQ events. Initial settings need workload measurements. Legacy unleased executions, historical callback recovery, signed notifications, and production-scale performance remain unresolved.
 
 Delayed scheduling and cron follow reliable queue recovery. Priorities/fairness, dependencies, SSE, and a scheduler process should follow concrete demand. Workflow replay, signals, and a Temporal-style SDK are outside the initial project scope.
 

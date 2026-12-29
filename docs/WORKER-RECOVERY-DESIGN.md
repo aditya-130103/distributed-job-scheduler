@@ -14,7 +14,7 @@ Ownership is a **per-execution lease**, not global leader election. All worker p
 | Published delivery disappears while job is pending | Existing Redis delivery inspector |
 | Worker stops before claiming | Existing pending-delivery inspection |
 | Worker stops after claiming, or outcome commit fails | Execution lease expires; new recovery loop handles it |
-| Lost already-published failure callback | Separate durable-notification milestone |
+| Lost already-published failure callback | New notifications use [PostgreSQL delivery records](WEBHOOK-DELIVERY.md); historical callbacks without records need manual handling |
 
 ## Chosen protocol
 
@@ -114,7 +114,7 @@ The process experiment kept an HTTP task active for seven seconds with Redis dow
 
 A second experiment used SIGSTOP/SIGCONT: recovery committed the retry while Redis was down, another worker completed it after Redis returned, and the resumed original worker logged execution.lease_lost without changing the completed state. The receiver again recorded two calls and one deduplicated effect.
 
-See [the repeatable procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment). Persisted attempt history, callback durability, general PEL cleanup, and production throughput remain separate work.
+See [the repeatable procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment). Persisted execution-attempt history, general PEL cleanup, and production throughput remain separate work. Notification attempt history and crash recovery are covered by [S07](WEBHOOK-DELIVERY.md).
 
 ## Support signals
 

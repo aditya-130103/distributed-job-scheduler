@@ -10,11 +10,12 @@ Start with `job_id` from the submission response or dashboard. The API also retu
 |---|---|
 | job_id | Stable job identifier across submission, retries, and callback delivery |
 | attempt | Zero-based execution generation: initial attempt is 0 |
-| event_id | Outbox event identifier; duplicate publications preserve it |
+| event_id | Execution publication ID or notification delivery ID, according to the event; retries preserve the corresponding ID |
 | message_id | Redis delivery identifier; a replay can have a new one |
 | execution_token | Ownership identifier for a particular execution claim |
 | publish_attempt | Publication retries, separate from job execution retries |
-| callback_attempt | Webhook delivery attempt, starting at 1 |
+| callback_attempt | Reserved webhook delivery attempt, starting at 1 within each replay |
+| replay_count | Operator replay generation; attempt history and notification event ID are preserved |
 | duration_ms | Duration of the named operation, not total queue waiting time |
 | job_age_ms | Time since original job submission at claim; includes earlier retries |
 
@@ -29,10 +30,12 @@ An exhausted failure:
 ```text
 job.started → job.execution_failed → job.retry_scheduled → delivery.acknowledged
 outbox.published → job.started → job.execution_failed → job.failed → delivery.acknowledged
-outbox.published (stream=jobs:dlq) → dlq.received → callback.started → callback.delivered → dlq.acknowledged
+callback.started → callback.outcome_committed (status=delivered, pending, or exhausted)
 ```
 
 `job.accepted` is logged after the job/outbox transaction commits. `job.completed`, `job.retry_scheduled`, and `job.failed` are logged after the outcome transaction commits. `job.execution_failed` alone does not mean the durable outcome has been stored. `outbox.published` means Redis accepted XADD; SQL confirmation follows and is visible as `outbox.confirmed` at DEBUG. A later `outbox.record_failed` can lead to replay.
+
+Completed and finally failed jobs with a callback URL create webhook_deliveries in their outcome transaction. The notifier polls this table independently of Redis; a callback can appear before a worker log reaches the collector. GET /jobs/{id}/notification exposes persisted state and the latest 20 attempts. POST /jobs/{id}/notification/replay accepts only exhausted deliveries. See [notification operation](WEBHOOK-DELIVERY.md).
 
 The worker can begin before the publisher's log line arrives in a log collector. Cross-process log arrival order is not a causal guarantee; use identifiers, attempts, timestamps, and the database state together.
 
@@ -52,11 +55,13 @@ The worker can begin before the publisher's log line arrives in a log collector.
 | execution.recovery_failed | Recovery database transaction failed; inspect error, constraints, and dependency health |
 | job.claim_skipped / delivery.skipped | Current durable state or attempt is ineligible; inspect current_status and current_attempt |
 | job.execution_failed then job.retry_scheduled | The attempt failed, but another execution is durably queued |
-| job.failed | Execution retries are exhausted and a failure-notification event was committed |
+| job.failed | Execution retries are exhausted; DLQ history and a configured notification obligation committed |
 | job.outcome_commit_failed | Result is uncommitted or uncertain; a remaining running lease can expire and trigger recovery. Check durable state and receiver idempotency before manual replay |
 | delivery.ack_failed | Durable outcome handling succeeded; Redis tracking may still show the entry as pending |
-| callback.delivery_abandoned | Callback retries were exhausted; this notifier has no durable callback retry queue |
-| dlq.acknowledged with callback_delivered=false | No callback was configured, or delivery failed and was abandoned; inspect preceding events |
+| callback.outcome_committed | Delivered, scheduled for retry (pending), or exhausted; inspect HTTP status, reason, and retry_delay_ms |
+| callback.claim_recovered | Previous attempt became unknown after expiry; delivery is pending or exhausted according to its budget |
+| callback.processing_failed | Claim/outcome persistence failed or ownership was lost; inspect durable state before replaying |
+| callback.replay_requested | Exhausted delivery rearmed with the same event ID and an incremented replay_count |
 | metrics.listener_failed | Metrics server could not bind; verify METRICS_ADDR and port ownership |
 
 Failures intentionally produced by a workload are WARN-level job events. Infrastructure failures such as failed claims, outcome writes, acknowledgements, or metrics listeners are ERROR-level events. Successful GET polling and detailed dispatcher steps are DEBUG to avoid burying lifecycle records. Request duration metrics now use route templates rather than job-specific paths.
@@ -83,7 +88,7 @@ jq -s --arg id 'JOB_UUID' \
 
 - Persist an attempt/event timeline with actual queued, started, and finished timestamps. Logs can be lost and are not a transactional audit trail. The dashboard currently displays latest state, not full execution history.
 - Alert on repeated execution recovery/renewal failures and identify legacy unleased running rows. Use the [worker recovery procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment) to reproduce interrupted execution.
-- Add durable callback delivery, bounded notifier concurrency, HTTP timeouts, and real shutdown draining. Logging now makes abandoned callbacks explicit, but the existing delivery policy is unchanged.
+- Add alerts for old pending notifications and exhausted deliveries; define retention for persisted callback attempts. Signed callbacks and per-destination controls remain pending.
 - Add centralized collection, retention/rotation, and alerts for old outbox events, stale running claims, unread lag, and pending-entry age. Local demo log files are not rotated.
 - Add readiness endpoints and actual dependency health to the UI. Its current health card summarizes job outcomes rather than testing dependencies.
 - Implement the dashboard Logs/Analytics/Settings routes or remove their placeholder links; they currently return 404. A useful support Logs page needs authenticated access and a real log/event backend.

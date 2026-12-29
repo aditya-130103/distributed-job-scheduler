@@ -130,7 +130,7 @@ func TestOutboxMigration(t *testing.T) {
 		lease_expires_at=now()+interval '30 seconds',execution_deadline=now()+interval '1 minute' WHERE id=$1`, jobID); err != nil {
 		t.Fatal(err)
 	}
-	if err := migration.Steps(-1); err != nil {
+	if err := migration.Migrate(4); err != nil {
 		t.Fatalf("execution lease rollback: %v", err)
 	}
 	var leaseColumns int
@@ -144,7 +144,7 @@ func TestOutboxMigration(t *testing.T) {
 	if err := conn.QueryRowContext(ctx, "SELECT status='running' AND lease_expires_at IS NULL FROM jobs WHERE id=$1", jobID).Scan(&unleased); err != nil || !unleased {
 		t.Fatalf("legacy running row replayed: %v %v", unleased, err)
 	}
-	if err := migration.Steps(-2); err != nil {
+	if err := migration.Migrate(3); err != nil {
 		t.Fatalf("delivery inspection rollback: %v", err)
 	}
 	var receiptColumns int
@@ -160,7 +160,7 @@ func TestOutboxMigration(t *testing.T) {
 		FROM job_outbox WHERE job_id=$1 AND attempt=0`, jobID).Scan(&legacy, &due); err != nil || !legacy || !due {
 		t.Fatalf("legacy publication migration: %v %v %v", legacy, due, err)
 	}
-	if err := migration.Steps(-3); err != nil {
+	if err := migration.Migrate(2); err != nil {
 		t.Fatalf("outbox rollback: %v", err)
 	}
 	if err := applyMigrations(migration); err != nil {

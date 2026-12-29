@@ -19,7 +19,7 @@ var webhooksSentTotal = prometheus.NewCounter(
 var webhooksFailedTotal = prometheus.NewCounter(
 	prometheus.CounterOpts{
 		Name: "webhooks_failed_total",
-		Help: "Total number of webhooks failed after all retries",
+		Help: "Total notification deliveries exhausted by permanent failure, attempt budget, or final claim expiry",
 	},
 )
 

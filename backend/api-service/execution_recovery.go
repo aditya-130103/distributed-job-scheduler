@@ -84,6 +84,15 @@ func (r *executionReaper) recoverOnce(ctx context.Context) (int, error) {
 			    to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) END
 			FROM recovered
 			RETURNING id,job_id
+		), notifications AS (
+			INSERT INTO webhook_deliveries (job_id,callback_url,payload)
+			SELECT id,callback_url,jsonb_build_object(
+			  'job_id',id::text,'type',type,'status',status,'error',COALESCE(error_message,''),
+			  'retry_count',retry_count::text,
+			  'occurred_at',to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
+			  'failed_at',to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
+			FROM recovered WHERE status='failed' AND COALESCE(callback_url,'')<>''
+			RETURNING id
 		)
 		SELECT r.id::text,r.status,r.retry_count,r.expired_token,r.expired_worker,e.id::text
 		FROM recovered r JOIN events e ON e.job_id=r.id`, r.settings().Batch)

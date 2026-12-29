@@ -298,7 +298,7 @@ Your machine
 │   └── worker nodes ×6   — runs your pods
 │       ├── api-service pod        ← handles HTTP, writes to Postgres + Redis
 │       ├── worker-service pod(s)  ← reads from Redis, executes jobs (1–5 replicas)
-│       ├── notifier-service pod   ← reads DLQ, fires webhooks
+│       ├── notifier-service pod   ← claims PostgreSQL notifications, sends webhooks
 │       ├── frontend pod           ← Next.js dashboard
 │       ├── postgres pod           ← job state store
 │       └── redis pod              ← job queue (Redis Streams)

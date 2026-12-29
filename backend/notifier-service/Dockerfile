@@ -10,6 +10,8 @@ RUN go build -o notifier-service .
 
 FROM alpine:3.20
 
+RUN apk add --no-cache ca-certificates
+
 COPY --from=builder /app/notifier-service .
 
 CMD ["./notifier-service"]

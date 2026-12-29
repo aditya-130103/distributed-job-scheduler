@@ -68,6 +68,8 @@ func main() {
 	mux.HandleFunc("GET /jobs/{id}", getJobByIdHandler)
 	mux.HandleFunc("PUT /jobs/{id}", updateJobHandler)
 	mux.HandleFunc("POST /jobs/{id}/cancel", cancelJobHandler)
+	mux.HandleFunc("GET /jobs/{id}/notification", getNotificationHandler)
+	mux.HandleFunc("POST /jobs/{id}/notification/replay", replayNotificationHandler)
 	mux.Handle("GET /metrics", promhttp.Handler())
 
 	srv := &http.Server{

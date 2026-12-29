@@ -90,6 +90,8 @@ Or use the dashboard at http://localhost:3000 → **New Job**.
 | [Architecture and decisions](docs/ARCHITECTURE.md) | Why PostgreSQL plus Redis, atomic two-table submission, dispatcher/worker responsibilities, batch tradeoffs, and implemented limits |
 | [Redis recovery design](docs/REDIS-RECOVERY-DESIGN.md) | Implemented delivery inspection/repair, backlog handling, metadata, races, alternatives, and test evidence |
 | [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
+| [Durable notifications](docs/WEBHOOK-DELIVERY.md) | Completion/failure callbacks, persisted retries, notifier crash recovery, inspection and replay |
+| [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Proposed team/application ownership, human login, machine keys, dashboard selectors, and staged rollout; not implemented yet |
 | [Persistent storage and recovery](docs/PERSISTENCE.md) | Volume choices, Redis AOF, existing-install cutover, backup/restore, and durability limits |
 | [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
 | [Requirements](docs/REQUIREMENTS.md) and [TODO](TODO.md) | What is delivered and what is still planned |
@@ -104,7 +106,9 @@ flowchart LR
     Dispatcher --> Redis[Redis Streams]
     Redis --> Worker[Bounded workers]
     Worker -->|Claim and commit outcome| PG
-    Redis --> Notifier[Failure notifier]
+    PG -->|Claim due notifications| Notifier[Bounded webhook sender]
+    Notifier --> Application[Application callback]
+    Notifier -->|Persist delivery outcome| PG
     PG --> Recovery[Delivery inspection inside API]
     Recovery -->|Inspect receipt| Redis
     Recovery -->|Guarded outbox repair| PG
@@ -116,14 +120,14 @@ flowchart LR
 2. The embedded dispatcher claims due events in bounded batches, publishes them to Redis, and records confirmation. Failed publications retry with backoff; expired dispatcher claims can be replayed after restart.
 3. A free worker slot reads a Redis message and atomically claims the matching pending attempt in PostgreSQL. The worker executes the current database payload, not an old stream snapshot.
 4. Success, retry, or exhausted failure is recorded in a database transaction. Retry/failure publication events commit with that transition. The delivery is acknowledged only after durable outcome handling.
-5. The notifier consumes jobs:dlq and attempts failure callbacks. Success callbacks and durable notification recovery remain future work.
+5. Terminal completion/failure also commits a webhook delivery when a callback URL is configured. The notifier claims due PostgreSQL deliveries, sends bounded HTTP requests, and persists success, retry timing, or visible exhaustion. Notification retries never rerun jobs; jobs:dlq remains failure history.
 6. KEDA configuration targets unread consumer-group lag, which is compatible with workers fetching only when execution slots are free.
 7. The recovery loop inspects older current pending attempts using stored Redis receipts. It leaves healthy backlog queued and rearms missing/abandoned deliveries after rechecking durable state. Running consumers restore missing groups at 0.
 8. Workers renew per-execution PostgreSQL leases. A separate API loop recovers expired running executions by committing the next pending attempt and outbox event, or a terminal failure/DLQ event when retries are exhausted. Redis publication failures do not consume execution retries.
 
-The outbox preserves publication obligations for new work, execution retries, and recovered worker leases while PostgreSQL remains intact. External effects are not exactly-once; HTTP receivers must honor the stable Idempotency-Key to deduplicate retries. Durable callbacks and recovery of legacy running rows without leases remain pending. Dispatch, delivery inspection, and execution recovery have separate timing controls.
+The outbox preserves publication obligations for new work, execution retries, and recovered worker leases while PostgreSQL remains intact. External effects are not exactly-once; HTTP receivers must honor the stable Idempotency-Key to deduplicate retries. Callbacks use their own stable event ID for receiver deduplication. Legacy running rows without leases and historical callbacks without delivery records require manual handling. Dispatch, delivery inspection, and execution recovery have separate timing controls.
 
-See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000005 before starting the updated API/workers; mixed lease-aware and older workers are unsupported.
+See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000006 before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
 
 ### Services
 
@@ -131,7 +135,7 @@ See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](
 |---|---|---|---|
 | api-service | Go | 3001 | REST API, job ingestion |
 | worker-service | Go | — | Job execution, retry logic |
-| notifier-service | Go | — | DLQ consumer, webhook delivery |
+| notifier-service | Go | — | PostgreSQL notification claims, webhook delivery and retry recovery |
 | frontend | Next.js | 3000 | Dashboard UI |
 | postgres | PostgreSQL 16 | 5432 | Job state store |
 | redis | Redis 7 | 6379 | Job queue (Redis Streams) |
@@ -435,9 +439,20 @@ Editable fields are `payload`, `max_retries`, `timeout_seconds`, and `callback_u
 
 ---
 
+## Inspect or replay a notification
+
+Callbacks are sent on completion and final failure when callback_url is configured. Notification status is separate from job status:
+
+```bash
+curl http://localhost:3001/jobs/JOB_UUID/notification
+curl -X POST http://localhost:3001/jobs/JOB_UUID/notification/replay
+```
+
+Replay returns 202 only for exhausted deliveries; active or delivered records return 409. No notification record returns 404. Replay preserves the event ID and attempt history and never reruns the job. See [retry policy, receiver deduplication, and upgrade steps](docs/WEBHOOK-DELIVERY.md).
+
 ## Database Schema
 
-The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and `job_outbox`; 000004 adds delivery inspection; 000005 adds worker identity, lease expiry, and execution deadlines. See [architecture](docs/ARCHITECTURE.md).
+The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and `job_outbox`; 000004 adds delivery inspection; 000005 adds worker identity, lease expiry, and execution deadlines; 000006 adds webhook_deliveries and webhook_attempts. See [architecture](docs/ARCHITECTURE.md).
 
 ```sql
 CREATE TABLE jobs (
@@ -617,11 +632,11 @@ distributed-job-scheduler/
 │   │   ├── redis.go
 │   │   ├── metrics.go
 │   │   └── Dockerfile
-│   ├── notifier-service/   # Go DLQ consumer + webhook sender
+│   ├── notifier-service/   # Go durable webhook sender
 │   │   ├── main.go
 │   │   ├── consumer.go
 │   │   ├── webhook.go
-│   │   ├── redis.go
+│   │   ├── db.go
 │   │   ├── metrics.go
 │   │   └── Dockerfile
 │   ├── db/                 # DB migration runner
@@ -634,7 +649,9 @@ distributed-job-scheduler/
 │   │   │   ├── 000004_add_delivery_inspection.up.sql
 │   │   │   ├── 000004_add_delivery_inspection.down.sql
 │   │   │   ├── 000005_add_execution_leases.up.sql
-│   │   │   └── 000005_add_execution_leases.down.sql
+│   │   │   ├── 000005_add_execution_leases.down.sql
+│   │   │   ├── 000006_add_webhook_deliveries.up.sql
+│   │   │   └── 000006_add_webhook_deliveries.down.sql
 │   │   └── Dockerfile
 │   └── docker-compose.yaml # Local dev (no k8s)
 ├── frontend/

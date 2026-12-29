@@ -1,6 +1,6 @@
 # Redis delivery recovery: design and reasoning
 
-Updated 2026-12-29. **Implemented with migration 000004 and real PostgreSQL/Redis integration tests.** This recovers delivery **before an execution is claimed**. Running work uses the separate [execution-lease protocol](WORKER-RECOVERY-DESIGN.md); durable callback recovery remains future work. See [architecture](ARCHITECTURE.md) and [validation/rollout](DURABLE-DISPATCH.md).
+Updated 2026-12-29. **Implemented with migration 000004 and real PostgreSQL/Redis integration tests.** This recovers delivery **before an execution is claimed**. Running work uses the separate [execution-lease protocol](WORKER-RECOVERY-DESIGN.md); new callbacks use the separate [durable notification protocol](WEBHOOK-DELIVERY.md). See [architecture](ARCHITECTURE.md) and [validation/rollout](DURABLE-DISPATCH.md).
 
 ## 1. Why the outbox needs delivery recovery
 
@@ -129,9 +129,9 @@ For an abandoned delivery still pending in PostgreSQL, commit the repair first. 
 
 Cleanup is best effort: a crash after repair but before ACK can leave old tracking. Missing-entry tombstones cannot be verified by identity and remain untouched. Malformed messages, terminal-job remnants, and safe history retention need a separate policy.
 
-Workers and notifier handle NOGROUP at runtime and retry reads with a one-second delay. Groups are recreated at **0**, since starting at the latest ID could skip retained work. This can replay history; worker terminal/attempt guards prevent rerunning ineligible executions, but replay still costs reads and database checks.
+Workers handle NOGROUP at runtime and retry reads with a one-second delay. Groups are recreated at **0**, since starting at the latest ID could skip retained work. This can replay history; worker terminal/attempt guards prevent rerunning ineligible executions, but replay still costs reads and database checks.
 
-Notifier restoration only restores consumption of retained/new DLQ messages. It does not reconstruct lost published callbacks or deduplicate callbacks replayed from retained history. Durable notification state remains necessary.
+The S07 notifier now polls PostgreSQL delivery records and does not consume jobs:dlq. Historical callbacks lacking those records are not automatically imported. Redis loss does not erase newly committed notification obligations.
 
 An older published row with a NULL receipt gets a bootstrap replay after grace and a successful Redis check. The next confirmed publication establishes a receipt, ending blind bootstrap replay. Older duplicates may remain; normal worker claims handle them. Pending jobs with no matching outbox event are not backfilled by this mechanism.
 
@@ -169,7 +169,7 @@ Pending-age/recovery-latency dashboards, repeated-redelivery alerts, load benchm
 | Concurrent inspectors / expired reservation | Disjoint bounded batches; old owner fenced |
 | Legacy receipt / reused Redis ID | Explicit bootstrap / identity-mismatch handling |
 | Group-only loss, retained entries | Restored from 0 without skipping eligible work |
-| Worker/notifier loop experiences stream/group deletion | Same consumer process resumes |
+| Worker loop experiences stream/group deletion | Same consumer process resumes; notifier recovery is tested separately against PostgreSQL |
 | Migration up/down and prior outbox/duplicate tests | Compatibility and existing guards preserved |
 
 See the [manual Redis data-loss experiment](DURABLE-DISPATCH.md#manual-redis-data-loss-experiment) for the process-level check. These delivery tests establish specific failure/concurrency behavior, not heavy-load throughput, Kubernetes failover, safe trimming, callback durability, or exactly-once effects. Running-execution tests are documented in the [worker recovery guide](WORKER-RECOVERY-DESIGN.md).
