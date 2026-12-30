@@ -1,6 +1,6 @@
 # Durable job retries
 
-Status: implemented and validated locally. This increment adds retry classification, delayed execution retries and persisted attempt history. Destination circuit breakers for jobs and callbacks are the agreed next increment and are not implemented yet; track their design and validation in [TODO](../TODO.md#next-increment--destination-circuit-breakers-s07s08s14).
+Status: implemented and validated locally. This increment adds retry classification, delayed execution retries and persisted attempt history. [Destination circuit breakers](CIRCUIT-BREAKERS.md) now coordinate calls across jobs and callbacks, deferring work without consuming retries when a circuit is open.
 
 ## Problem and decisions
 

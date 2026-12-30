@@ -79,12 +79,12 @@ func TestAttemptHistoryIsScopedBoundedAndCancellationClearsRetry(t *testing.T) {
 	if w := call("GET", "/jobs/"+job.ID+"/attempts", "", otherKey); w.Code != 404 {
 		t.Fatal("cross-application history visible")
 	}
-	execAccess(t, pool, "UPDATE jobs SET retry_count=1,next_attempt_at=clock_timestamp()+interval '1 minute' WHERE id=$1", job.ID)
+	execAccess(t, pool, "UPDATE jobs SET retry_count=1,next_attempt_at=clock_timestamp()+interval '1 minute',deferred_reason='circuit_open' WHERE id=$1", job.ID)
 	if w := call("POST", "/jobs/"+job.ID+"/cancel", "", key); w.Code != 200 {
 		t.Fatalf("cancel: %d %s", w.Code, w.Body)
 	}
 	var cancelled bool
-	if err := pool.QueryRow(context.Background(), "SELECT status='cancelled' AND next_attempt_at IS NULL FROM jobs WHERE id=$1", job.ID).Scan(&cancelled); err != nil || !cancelled {
+	if err := pool.QueryRow(context.Background(), "SELECT status='cancelled' AND next_attempt_at IS NULL AND deferred_reason IS NULL FROM jobs WHERE id=$1", job.ID).Scan(&cancelled); err != nil || !cancelled {
 		t.Fatalf("cancel retained retry: %v %v", cancelled, err)
 	}
 	execAccess(t, pool, "UPDATE api_keys SET revoked_at=clock_timestamp() WHERE id=$1", keyID)
@@ -96,7 +96,7 @@ func TestAttemptHistoryIsScopedBoundedAndCancellationClearsRetry(t *testing.T) {
 func TestDeliveryInspectionDoesNotAdvanceWaitingRetry(t *testing.T) {
 	pool := useTestDB(t)
 	job := submittedJob(t, submitWithKey("waiting-retry", `{"type":"noop"}`), 201)
-	execAccess(t, pool, "UPDATE jobs SET retry_count=1,next_attempt_at=clock_timestamp()+interval '1 minute' WHERE id=$1", job.ID)
+	execAccess(t, pool, "UPDATE jobs SET retry_count=1,next_attempt_at=clock_timestamp()+interval '1 minute',deferred_reason='circuit_open' WHERE id=$1", job.ID)
 	execAccess(t, pool, `INSERT INTO job_outbox(job_id,attempt,topic,available_at,published_at,next_check_at,redis_message_id)
   VALUES($1,1,'jobs',clock_timestamp()+interval '1 minute',clock_timestamp()-interval '2 minutes',clock_timestamp()-interval '1 minute','1-0')`, job.ID)
 	inspections, err := (&outboxDispatcher{db: pool, recovery: recoveryConfig{Grace: time.Second}}).claimInspections(context.Background())

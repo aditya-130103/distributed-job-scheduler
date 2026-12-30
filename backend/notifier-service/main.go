@@ -37,6 +37,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	slog.Info("service.started", "concurrency", config.Concurrency, "http_timeout_seconds", config.Timeout.Seconds(), "poll_seconds", config.Poll.Seconds())
-	(&notifier{db: pool, client: client, config: config}).run(ctx)
+	(&notifier{db: pool, client: client, config: config, policy: policy}).run(ctx)
 	slog.Info("service.stopped", "notification_slots_finished", true)
 }

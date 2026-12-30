@@ -14,11 +14,11 @@ import (
 )
 
 const jobColumns = `j.id::text,j.type,j.status,j.payload,j.max_retries,j.retry_count,j.timeout_seconds,
- COALESCE(j.callback_url,''),j.error_message,j.created_at,j.updated_at,j.team_id::text,j.application_id::text,a.name,j.next_attempt_at`
+ COALESCE(j.callback_url,''),j.error_message,j.created_at,j.updated_at,j.team_id::text,j.application_id::text,a.name,j.next_attempt_at,j.deferred_reason,j.circuit_wait_started_at`
 
 func scanJob(row pgx.Row) (Job, error) {
 	var j Job
-	err := row.Scan(&j.ID, &j.Type, &j.Status, &j.Payload, &j.MaxRetries, &j.RetryCount, &j.TimeoutSeconds, &j.CallbackURL, &j.ErrorMessage, &j.CreatedAt, &j.UpdatedAt, &j.TeamID, &j.ApplicationID, &j.ApplicationName, &j.NextAttemptAt)
+	err := row.Scan(&j.ID, &j.Type, &j.Status, &j.Payload, &j.MaxRetries, &j.RetryCount, &j.TimeoutSeconds, &j.CallbackURL, &j.ErrorMessage, &j.CreatedAt, &j.UpdatedAt, &j.TeamID, &j.ApplicationID, &j.ApplicationName, &j.NextAttemptAt, &j.DeferredReason, &j.CircuitWaitStartedAt)
 	return j, err
 }
 

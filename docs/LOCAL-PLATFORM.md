@@ -88,6 +88,10 @@ Run `dev/platform.sh up` to build the updated migration/API/dashboard images and
 
 Migration 000011 requires a coordinated API/worker upgrade. Build the migration, API, worker and dashboard images first. Stop workers to drain active tasks, then stop the API's dispatcher/recovery loops. Run the migration container against the existing database, then start the updated API/workers/dashboard. Keep PostgreSQL, Redis and identity services running. The [retry rollout guide](JOB-RETRIES.md#rollout-and-validation) explains why older workers must not coexist with delayed retries. Make a database backup first; do not remove volumes.
 
+## Upgrade destination circuit breakers
+
+Build migration/API/worker/notifier/dashboard images. Back up PostgreSQL, drain workers and notifier, and stop the API before applying migration 000012. Start all updated services together; keep PostgreSQL, Redis and identity services running. Older executors bypass circuit admission. See the [rollout guide](CIRCUIT-BREAKERS.md#rollout).
+
 ## Observe and restart
 
 ```sh

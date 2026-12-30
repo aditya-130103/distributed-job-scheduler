@@ -23,7 +23,10 @@ var webhooksFailedTotal = prometheus.NewCounter(
 	},
 )
 
+var circuitEvents = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "callback_circuit_events_total", Help: "Committed circuit admission, deferral and observation outcomes."}, []string{"outcome"})
+
 func initMetrics() {
+	prometheus.MustRegister(circuitEvents)
 	prometheus.MustRegister(webhooksSentTotal)
 	prometheus.MustRegister(webhooksFailedTotal)
 

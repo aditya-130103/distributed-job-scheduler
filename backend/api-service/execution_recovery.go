@@ -69,7 +69,7 @@ func (r *executionReaper) recoverOnce(ctx context.Context) (int, error) {
 			UPDATE jobs j SET
 			  status=CASE WHEN j.retry_count<j.max_retries THEN 'pending' ELSE 'failed' END,
 			  retry_count=CASE WHEN j.retry_count<j.max_retries THEN j.retry_count+1 ELSE j.retry_count END,
-			  next_attempt_at=CASE WHEN j.retry_count<j.max_retries THEN clock_timestamp()+(job_retry_delay_ms(j.retry_count+1,0) * interval '1 millisecond') ELSE NULL END,
+			  next_attempt_at=CASE WHEN j.retry_count<j.max_retries THEN LEAST(clock_timestamp()+(job_retry_delay_ms(j.retry_count+1,0) * interval '1 millisecond'),j.circuit_wait_started_at+interval '1 hour') ELSE NULL END,
 			  error_message='execution_lease_expired',updated_at=clock_timestamp(),
 			  execution_token=NULL,worker_id=NULL,lease_expires_at=NULL,execution_deadline=NULL
 			FROM expired e WHERE j.id=e.id AND j.status='running'

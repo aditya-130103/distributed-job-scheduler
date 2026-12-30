@@ -60,6 +60,9 @@ The worker can begin before the publisher's log line arrives in a log collector.
 | job.submission_conflict | The same application/key was reused with changed content; return 409 and preserve the original job |
 | job.rejected | Admission policy refused a create/edit; inspect reason and authorized scope, with no job/outbox mutation |
 | job.execution_blocked | Queued work violates the current policy; inspect reason, then confirm job.failed/outcome commit |
+| job.circuit_deferred / callback.circuit_deferred | Work waits for an unhealthy destination or occupied recovery probe; inspect circuit_state and next_attempt_at; no attempt consumed |
+| circuit.observed | Committed destination observation; opened/closed/stale identifies state transitions or ignored older owners |
+| job.circuit_wait_expired / callback.circuit_wait_expired | Maximum circuit wait elapsed; job failed or callback exhausted without inventing an HTTP attempt |
 | job.claim_deferred | Delivery arrived before the durable retry time; no execution/acknowledgement; recovery handles it when due |
 | job.retry_scheduled | Failed attempt, next due time and outbox committed together; inspect reason, HTTP status and retry_delay_ms |
 | job.claim_skipped / delivery.skipped | Current durable state or attempt is ineligible; inspect current_status and current_attempt |

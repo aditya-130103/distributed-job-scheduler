@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"net/http"
 	"net/url"
@@ -63,8 +64,10 @@ func sendWebhook(ctx context.Context, client *http.Client, d notification) webho
 		}
 		// Do not persist net/http error strings containing destination URLs.
 		reason := "transport_error"
-		if ctx.Err() != nil {
-			reason = "request_cancelled_or_timed_out"
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			reason = "request_timed_out"
+		} else if errors.Is(ctx.Err(), context.Canceled) {
+			reason = "request_cancelled"
 		}
 		return webhookResult{Error: reason, Retry: true}
 	}

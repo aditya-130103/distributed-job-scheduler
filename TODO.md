@@ -2,15 +2,16 @@
 
 A checked item completes the action stated: configuring a manifest does not complete its live validation. Unchecked items remain open. The Brain improvement plan uses the same S01–S20 work areas and keeps historical findings separate from current checklists.
 
-## Next increment — destination circuit breakers (S07/S08/S14)
+## Destination circuit breakers (S07/S08/S14)
 
-Agreed next change; no circuit breaker is implemented yet. Start with the design and document the state transitions before code.
+Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). The next focus is lifecycle metrics and Kubernetes/load validation below.
 
-- [ ] Define circuit identity for approved destinations, with separate job and callback traffic; classify outage signals and define cooldown, half-open probes and maximum deferral age
-- [ ] Coordinate state and expiring probe ownership across worker/notifier replicas; define behavior when the coordination store is unavailable
-- [ ] Persist deferred jobs/callbacks without consuming an execution/delivery attempt merely because a circuit is open; preserve cancellation, due times and publication obligations
-- [ ] Expose circuit state, deferral reasons and bounded metrics; test isolation between destinations, restart, concurrent probes, probe-owner crash and receiver recovery
-- [ ] Measure healthy/outage traffic and tune thresholds from the results
+- [x] Define circuit identity for approved destinations, with separate job and callback traffic; classify outage signals and define cooldown, half-open probes and maximum deferral age
+- [x] Coordinate state and expiring probe ownership across worker/notifier replicas; define behavior when the coordination store is unavailable
+- [x] Persist deferred jobs/callbacks without consuming an execution/delivery attempt merely because a circuit is open; preserve cancellation, due times and publication obligations
+- [x] Expose circuit state, deferral reasons and bounded metrics; test isolation between destinations, restart, concurrent probes, probe-owner crash and receiver recovery
+- [x] Validate healthy/outage behavior with two workers, two notifiers, restart and probe-owner pod termination
+- [ ] Tune thresholds and coordination contention under sustained load; add configurable policies if needed
 
 ## Durable job lifecycle (S02–S05/S08)
 
@@ -27,7 +28,8 @@ Designs: [architecture](docs/ARCHITECTURE.md), [Redis recovery](docs/REDIS-RECOV
 - [x] Classify failures and persist backoff/jitter, bounded Retry-After, due times and atomic execution history; validate restart, early-delivery guards and rollback
 - [ ] Define explicit zero-retry creation semantics without breaking existing submission-idempotency contracts
 - [ ] Add authorized, auditable manual job replay with a defined execution generation; preserve original history
-- [ ] Define maximum total job age, including circuit deferrals
+- [x] Bound circuit waiting to one hour since first deferral per job/callback replay
+- [ ] Define a general maximum total job age beyond circuit waiting
 - [ ] Define safe stream/outbox/job-attempt retention and cleanup of old pending-entry remnants/tombstones; add malformed-delivery quarantine
 - [ ] Add jitter to worker Redis-read error backoff; if trusted shell remains enabled, bound output and handle subprocess descendants
 

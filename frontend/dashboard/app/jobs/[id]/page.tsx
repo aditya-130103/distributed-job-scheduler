@@ -174,7 +174,7 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
             <DetailRow label="Application" value={job.application_name} />
             <DetailRow label="Type"         value={job.type} />
             <DetailRow label="Retries"      value={`${job.retry_count} / ${job.max_retries}`} />
-            {job.next_attempt_at && <DetailRow label="Next retry (earliest)" value={fmt(job.next_attempt_at)} />}
+            {job.next_attempt_at && <DetailRow label={job.deferred_reason ? "Next check (earliest)" : "Next retry (earliest)"} value={fmt(job.next_attempt_at)} />}
             <DetailRow label="Timeout"      value={`${job.timeout_seconds}s`} />
             <DetailRow label="Turnaround (including queue time)" value={job.status === "completed" || job.status === "failed" ? `${duration}s` : "—"} />
             {job.callback_url && (
@@ -183,6 +183,14 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
             <DetailRow label="Created"      value={fmt(job.created_at)} />
             <DetailRow label="Last Updated" value={fmt(job.updated_at)} />
           </div>
+
+          {job.deferred_reason && (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">
+              <h2 className="font-semibold">Waiting for destination recovery</h2>
+              <p className="mt-2">{job.deferred_reason === "circuit_half_open" ? "Another job is checking whether this service has recovered." : "Requests to this service are temporarily paused after repeated failures."} This wait does not use a retry.</p>
+              {job.circuit_wait_started_at && <p className="mt-2 text-xs">Waiting since {fmt(job.circuit_wait_started_at)}. The maximum circuit wait is one hour.</p>}
+            </div>
+          )}
 
           {/* Keep the reason visible while a retry waits or runs. */}
           {job.status !== "completed" && job.error_message && (

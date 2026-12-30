@@ -9,7 +9,7 @@ fi
 
 # Run sequentially: Redis fixtures use and clear the application stream names.
 # PostgreSQL tests create isolated schemas and remove only those schemas.
-for task_module in executionpolicy db api-service worker-service notifier-service; do
+for task_module in executionpolicy circuitbreaker db api-service worker-service notifier-service; do
     echo "Checking $task_module"
     (
         cd "$task_root/backend/$task_module"

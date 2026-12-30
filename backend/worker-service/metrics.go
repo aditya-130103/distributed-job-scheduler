@@ -34,7 +34,10 @@ var jobDurationSeconds = prometheus.NewHistogramVec(
 	[]string{"job_type"},
 )
 
+var circuitEvents = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "job_circuit_events_total", Help: "Committed circuit admission, deferral and observation outcomes."}, []string{"outcome"})
+
 func initMetrics() {
+	prometheus.MustRegister(circuitEvents)
 	prometheus.MustRegister(executionLeaseRenewals, executionLeaseRenewalFailures, executionLeaseLosses)
 	prometheus.MustRegister(jobsProcessedTotal)
 	prometheus.MustRegister(jobsFailedTotal)

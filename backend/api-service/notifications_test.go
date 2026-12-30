@@ -60,7 +60,7 @@ func TestNotificationReadAndConcurrentReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	var event string
-	if err := pool.QueryRow(ctx, `UPDATE webhook_deliveries SET status='exhausted',attempt_count=1,last_error='http_status_400' WHERE job_id=$1 RETURNING id::text`, id).Scan(&event); err != nil {
+	if err := pool.QueryRow(ctx, `UPDATE webhook_deliveries SET status='exhausted',attempt_count=1,last_error='http_status_400',deferred_reason='circuit_open',circuit_wait_started_at=clock_timestamp()-interval '2 hours' WHERE job_id=$1 RETURNING id::text`, id).Scan(&event); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO webhook_attempts(delivery_id,replay_count,attempt,status,http_status) VALUES ($1,0,1,'exhausted',400)`, event); err != nil {
@@ -102,7 +102,7 @@ func TestNotificationReadAndConcurrentReplay(t *testing.T) {
 	}
 	var correct bool
 	if err := pool.QueryRow(ctx, `SELECT d.id=$2 AND d.status='pending' AND d.attempt_count=0 AND d.replay_count=1
-		AND j.status='failed' AND (SELECT count(*) FROM webhook_attempts WHERE delivery_id=d.id)=1
+		AND d.deferred_reason IS NULL AND d.circuit_wait_started_at IS NULL AND j.status='failed' AND (SELECT count(*) FROM webhook_attempts WHERE delivery_id=d.id)=1
 		FROM webhook_deliveries d JOIN jobs j ON j.id=d.job_id WHERE j.id=$1`, id, event).Scan(&correct); err != nil || !correct {
 		t.Fatalf("replay changed identity/job/history: %v %v", correct, err)
 	}

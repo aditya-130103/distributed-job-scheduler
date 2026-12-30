@@ -54,7 +54,7 @@ func TestWebhookDeadlineAndRetryAfter(t *testing.T) {
 	client := testWebhookClient(t, server.URL, time.Second)
 	defer client.CloseIdleConnections()
 	result := sendWebhook(ctx, client, notification{URL: server.URL, Payload: []byte("{}")})
-	if result.Error != "request_cancelled_or_timed_out" || !result.Retry {
+	if result.Error != "request_timed_out" || !result.Retry {
 		t.Fatalf("deadline: %+v", result)
 	}
 	now := time.Now().UTC().Truncate(time.Second)

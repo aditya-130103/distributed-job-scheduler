@@ -46,7 +46,7 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 - Keep PostgreSQL as the authoritative job store and Redis Streams as the execution delivery path. The [architecture comparison](ARCHITECTURE.md) records the tradeoffs; a PostgreSQL-only queue remains a benchmark alternative, not the selected next implementation.
 - Benchmark the implemented [delivery-aware reconciliation](REDIS-RECOVERY-DESIGN.md). Old published/pending work is an inspection candidate, not proof of loss. Validate inspection cost, recovery latency, and query plans against realistic backlog.
 - General PEL/history cleanup beyond best-effort abandoned pre-claim cleanup; measure heartbeat/recovery cost and validate Kubernetes worker disruption.
-- Controlled manual job replay, explicit zero-retry creation semantics and measured circuit-breaker requirements. Durable retry classification/backoff/history are implemented; publication and notification backoff remain independent.
+- Controlled manual job replay, explicit zero-retry creation semantics and workload tuning for circuit-breaker thresholds. Durable retry classification/backoff/history are implemented; publication and notification backoff remain independent.
 - Callback signing/secret management, per-application destination approvals, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery, stable IDs and platform destination authorization are implemented.
 - Validate Kubernetes PVC reuse after pod replacement; define backup/restore objectives and automate off-host backups and recurring restore drills. Configured volumes do not provide database HA or protection from losing kind nodes.
 - Safe stream/outbox retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
@@ -77,6 +77,10 @@ Migration 000009 adds owner roles, platform administration, key metadata and acc
 ### Execution boundary
 
 Implemented and validated: [execution policy](EXECUTION-POLICY.md) denies shell by default, requires operator-approved HTTP/callback origins, validates DNS/IPs at connection time, and enforces rules at admission and execution. Redirects and environment proxies are disabled. Denied queued jobs fail durably without execution retries; forbidden callbacks exhaust without sending. The dashboard reflects the available types and origins. No migration is required; deploy the same settings across API/worker/notifier. Network isolation and sandboxed custom handlers remain follow-ups.
+
+### Destination circuit breakers
+
+Migration 000012 adds shared origin/traffic circuit state and durable deferral metadata. Workers and notifiers check the circuit inside their claim transaction before recording an attempt. Open circuits defer work; jobs rearm the same outbox event, callbacks move their next due time. One leased probe tests recovery, generations fence stale outcomes, and expired waits terminate visibly. PostgreSQL failure authorizes no new send. See [policy, flow and rollout](CIRCUIT-BREAKERS.md).
 
 ### Durable execution retries
 

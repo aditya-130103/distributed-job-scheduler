@@ -15,6 +15,7 @@ import (
 )
 
 type jobRunner struct {
+	policy   *executionpolicy.Policy
 	db       *pgxpool.Pool
 	redis    *redis.Client
 	execute  func(context.Context, Job) error
@@ -122,7 +123,7 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 			logger.Info("job.completed", "status", "completed", "duration_ms", duration.Milliseconds())
 		}
 	} else {
-		logger.Info("delivery.skipped", "reason", "attempt_not_eligible")
+		logger.Info("delivery.skipped", "reason", "no_execution_required")
 	}
 	ackCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
@@ -137,8 +138,11 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 
 // Each slot reads only when its previous execution has finished. A read uses a
 // finite block so shutdown can stop admission while active slots drain.
-func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurrency int, lease leaseConfig, execute func(context.Context, Job) error) {
+func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurrency int, lease leaseConfig, execute func(context.Context, Job) error, policies ...*executionpolicy.Policy) {
 	runner := &jobRunner{db: db, redis: redisClient, execute: execute, consumer: consumerName, lease: lease}
+	if len(policies) > 0 {
+		runner.policy = policies[0]
+	}
 	var slots sync.WaitGroup
 	for i := 0; i < concurrency; i++ {
 		slots.Add(1)

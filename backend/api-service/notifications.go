@@ -28,7 +28,7 @@ func getNotificationHandler(w http.ResponseWriter, r *http.Request) {
 	err = db.QueryRow(ctx, `SELECT jsonb_build_object(
 		'event_id',d.id,'job_id',d.job_id,'status',d.status,'attempt_count',d.attempt_count,
 		'max_attempts',d.max_attempts,'replay_count',d.replay_count,'next_attempt_at',d.next_attempt_at,
-		'last_error',d.last_error,'last_http_status',d.last_http_status,'delivered_at',d.delivered_at,
+		'deferred_reason',d.deferred_reason,'circuit_wait_started_at',d.circuit_wait_started_at,'last_error',d.last_error,'last_http_status',d.last_http_status,'delivered_at',d.delivered_at,
 		'created_at',d.created_at,'updated_at',d.updated_at,'last_replayed_at',d.last_replayed_at,
 		'attempts',COALESCE((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.replay_count DESC,a.attempt DESC) FROM (
 		  SELECT replay_count,attempt,status,http_status,error,started_at,finished_at
@@ -62,7 +62,7 @@ func replayNotificationHandler(w http.ResponseWriter, r *http.Request) {
 	var replay int
 	err = db.QueryRow(ctx, `UPDATE webhook_deliveries d SET status='pending',attempt_count=0,replay_count=replay_count+1,
 		next_attempt_at=clock_timestamp(),updated_at=clock_timestamp(),last_replayed_at=clock_timestamp(),
-		last_error=NULL,last_http_status=NULL FROM jobs j WHERE d.job_id=j.id AND j.id=$1 AND d.status='exhausted' AND `+scopeSQL("j", 2)+`
+		last_error=NULL,last_http_status=NULL,deferred_reason=NULL,circuit_wait_started_at=NULL FROM jobs j WHERE d.job_id=j.id AND j.id=$1 AND d.status='exhausted' AND `+scopeSQL("j", 2)+`
  RETURNING d.id::text,d.replay_count`, append([]any{id.String()}, scope.args()...)...).Scan(&eventID, &replay)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var exists bool

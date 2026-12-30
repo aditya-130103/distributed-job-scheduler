@@ -14,6 +14,8 @@ export interface Job {
   timeout_seconds: number;
   callback_url: string;
   error_message: string | null;
+  deferred_reason: string | null;
+  circuit_wait_started_at: string | null;
   next_attempt_at: string | null;
   created_at: string;
   updated_at: string;

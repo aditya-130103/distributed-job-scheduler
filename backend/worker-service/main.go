@@ -63,7 +63,7 @@ func main() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		consumeJobs(fetchCtx, workCtx, consumerName, concurrency, lease, executor.execute)
+		consumeJobs(fetchCtx, workCtx, consumerName, concurrency, lease, executor.execute, policy)
 	}()
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
