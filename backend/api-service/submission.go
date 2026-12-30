@@ -43,6 +43,9 @@ func persistJob(ctx context.Context, job Job, identity submissionIdentity) (Job,
 	if err := executionPolicy.ValidateJob(job.Type, job.Payload, job.CallbackURL); err != nil {
 		return Job{}, false, err
 	}
+	if err := requireCallbackSigning(ctx, tx, applicationID, job.CallbackURL); err != nil {
+		return Job{}, false, err
+	}
 	tag, err := tx.Exec(ctx, `INSERT INTO jobs
         (id, type, status, payload, max_retries, retry_count, timeout_seconds, callback_url, created_at, updated_at,team_id,application_id,created_by_user_id,created_by_key_id,submission_key_hash,submission_request_hash)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NULLIF($13,'')::uuid,NULLIF($14,'')::uuid,$15,$16)

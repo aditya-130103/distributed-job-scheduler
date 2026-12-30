@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/webhooks"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,8 +56,9 @@ func sendWebhook(ctx context.Context, client *http.Client, d notification) webho
 		return webhookResult{Error: "invalid_callback_url"}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Idempotency-Key", d.ID)
-	req.Header.Set("X-Scheduler-Event-ID", d.ID)
+	if err := webhooks.Sign(req.Header, d.Payload, d.signingSecret, d.ApplicationID, d.SigningKeyID, d.ID, time.Now()); err != nil {
+		return webhookResult{Error: "signing_key_unavailable"}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		if executionpolicy.IsViolation(err) {

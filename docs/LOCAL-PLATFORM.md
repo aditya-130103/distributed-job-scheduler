@@ -128,4 +128,12 @@ The normal CLI remains a trusted operational tool, including migration backfill 
 | Application containers | Non-root users, runtime configuration | Local profile adds read-only roots and dropped capabilities |
 | Transport | Same public-origin configuration contract | Local loopback HTTP; hosted deployment requires TLS and secure cookies |
 
-The profile deliberately uses local HTTP to avoid changing the host's trusted certificate store. It is not an internet deployment manifest. Kubernetes continues to use the same application images and environment contract; update auth settings, secrets, TLS and apply migration 000009 before rollout. Production HA, network isolation, shell restrictions and outbound destination controls still need their own validation.
+The profile deliberately uses local HTTP to avoid changing the host's trusted certificate store. It is not an internet deployment manifest. Kubernetes continues to use the same application images and environment contract; update auth settings, signing roots, TLS and apply migrations through 000014 before rollout. Production HA, network isolation and hosted validation of execution restrictions remain deployment work.
+
+## Callback signing setup
+
+Run `dev/platform.sh init` again when upgrading an existing local platform. It appends missing signing infrastructure settings, preserves database/identity credentials and existing roots, and keeps the private env file at mode 0600. Do not print, commit or discard that file; a database backup alone cannot reconstruct signing keys.
+
+After migration 000014 and updated API/notifier/dashboard deployment, team owners use **Settings → Callbacks** to stage a key, install it in their receiver and activate it. Existing applications deliberately start without application signing keys. The root is platform infrastructure; it is never handed to a team or receiver.
+
+For an upgrade, stop old notifiers before migration/redeployment so they cannot send unsigned callbacks. Existing pending deliveries wait for application signing setup without consuming their retry budget. Follow [callback signing](CALLBACK-SIGNING.md) for root rotation, emergency revocation and validation, and [the receiver guide](../backend/webhooks/README.md) for a consuming application.

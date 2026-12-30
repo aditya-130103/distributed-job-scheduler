@@ -86,6 +86,8 @@ services:
       dockerfile: api-service/Dockerfile
     ports: ["127.0.0.1:3101:3001"]
     environment:
+      WEBHOOK_SIGNING_ROOT_KEYS: ${WEBHOOK_SIGNING_ROOT_KEYS:?Configure callback signing roots}
+      WEBHOOK_ACTIVE_SIGNING_ROOT_ID: ${WEBHOOK_ACTIVE_SIGNING_ROOT_ID:?Configure active callback signing root}
       ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
       EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       <<: *db
@@ -132,6 +134,8 @@ services:
       context: ./backend
       dockerfile: notifier-service/Dockerfile
     environment:
+      WEBHOOK_SIGNING_ROOT_KEYS: ${WEBHOOK_SIGNING_ROOT_KEYS:?Configure callback signing roots}
+      WEBHOOK_ACTIVE_SIGNING_ROOT_ID: ${WEBHOOK_ACTIVE_SIGNING_ROOT_ID:?Configure active callback signing root}
       ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
       EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       <<: *db

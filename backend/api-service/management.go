@@ -413,7 +413,8 @@ LEFT JOIN users person ON person.oidc_issuer=u.oidc_issuer AND person.id=CASE
 LEFT JOIN api_keys k ON k.id=a.resource_id AND a.action IN ('key.created','key.revoked')
 LEFT JOIN applications app ON app.team_id=a.team_id AND app.id=CASE
  WHEN a.action IN ('application.created','application.state_changed') THEN a.resource_id
- WHEN a.action IN ('key.created','key.revoked') THEN k.application_id END
+ WHEN a.action IN ('key.created','key.revoked') THEN k.application_id
+ WHEN a.action IN ('webhook_key.staged','webhook_key.activated','webhook_key.revoked') THEN (a.details->>'application_id')::uuid END
 ORDER BY a.created_at DESC,a.id DESC`, r.PathValue("team_id"))
 		return 200, result, err
 	})

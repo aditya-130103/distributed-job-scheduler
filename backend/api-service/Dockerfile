@@ -4,8 +4,10 @@ WORKDIR /src/api-service
 
 COPY api-service/go.mod api-service/go.sum ./
 COPY executionpolicy/go.mod /src/executionpolicy/go.mod
+COPY webhooks/go.mod /src/webhooks/go.mod
 RUN go mod download
 
+COPY webhooks /src/webhooks
 COPY executionpolicy /src/executionpolicy
 COPY api-service .
 RUN go build -o api-service . && go build -o access-admin ./cmd/access-admin

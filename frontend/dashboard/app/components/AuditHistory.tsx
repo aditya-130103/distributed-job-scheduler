@@ -27,6 +27,10 @@ const categories = {
   Application: { icon: AppWindow, color: "bg-sky-50 text-sky-700" },
   Member: { icon: UsersRound, color: "bg-violet-50 text-violet-700" },
   "API key": { icon: KeyRound, color: "bg-amber-50 text-amber-800" },
+  "Callback key": {
+    icon: ShieldCheck,
+    color: "bg-emerald-50 text-emerald-800",
+  },
   Other: { icon: History, color: "bg-gray-100 text-gray-600" },
 };
 
@@ -110,6 +114,24 @@ function summarize(event: AuditEvent, teamName: string): Summary {
         description: `revoked ${key}.`,
         context: keyContext,
       };
+    case "webhook_key.staged":
+      return {
+        category: "Callback key",
+        description: "staged a callback signing key.",
+        context: keyContext,
+      };
+    case "webhook_key.activated":
+      return {
+        category: "Callback key",
+        description: "activated a callback signing key.",
+        context: keyContext,
+      };
+    case "webhook_key.revoked":
+      return {
+        category: "Callback key",
+        description: "revoked a callback signing key.",
+        context: keyContext,
+      };
     default:
       return { category: "Other", description: "recorded an access change." };
   }
@@ -141,7 +163,8 @@ export default function AuditHistory({
             Access history
           </h2>
           <p className="mt-1 text-sm text-gray-500">
-            Who changed team access, applications, and API keys.
+            Who changed team access, applications, API keys, and callback
+            signing keys.
           </p>
         </div>
         {!loading && !unavailable && (

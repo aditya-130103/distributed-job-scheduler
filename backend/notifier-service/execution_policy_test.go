@@ -26,13 +26,13 @@ func TestDeniedCallbackIsNeverSentOrRetried(t *testing.T) {
 	defer server.Close()
 	client := webhookClient(time.Second, executionpolicy.DenyAll())
 	defer client.CloseIdleConnections()
-	result := sendWebhook(context.Background(), client, notification{URL: server.URL + "?token=private", Payload: []byte("{}")})
+	result := sendWebhook(context.Background(), client, signedTestNotification(t, server.URL+"?token=private"))
 	if result.Retry || result.Error != "destination_not_allowed" || calls.Load() != 0 {
 		t.Fatalf("denied callback: %+v", result)
 	}
 	pool := integrationDB(t)
 	id := seedNotification(t, pool, server.URL, 3)
-	n := &notifier{db: pool, client: client, config: notifierConfig{Timeout: time.Second}}
+	n := &notifier{roots: testSigningRoots(t), db: pool, client: client, config: notifierConfig{Timeout: time.Second}}
 	if _, err := n.processOne(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -36,6 +36,8 @@ Build a durable background-job service for Go applications: accept work asynchro
 | Notifier | Poll due PostgreSQL notifications; bounded HTTP sends, durable backoff, fenced claim recovery, delivery history, and controlled replay |
 | Dashboard | OIDC login, team/application selectors, role-aware submission/cancellation, scoped totals and bounded polling |
 | Deployment | Compose named volumes; single-replica PostgreSQL/Redis StatefulSets with PVCs and Redis AOF; KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
+| Lifecycle reporting | Separate committed attempt/retry/terminal metrics, returned execution duration, correctly aggregated Grafana queries and explicit dashboard sample/unavailable states; see [metric contracts](LIFECYCLE-METRICS.md) |
+| Stream maintenance | Bounded worker cleanup of old terminal entries, consumer-group guards, durable malformed-delivery quarantine and missing-body tracking; see [cleanup design](STREAM-CLEANUP.md) |
 
 Workers receive Redis identifiers and claim/renew specific PostgreSQL executions. The API dispatcher polls unpublished events, delivery inspection checks published pending attempts, and execution recovery retries or fails expired running leases. Legacy running rows without leases and historical callbacks lacking durable delivery records remain outside automatic recovery.
 
@@ -47,9 +49,9 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 - Benchmark the implemented [delivery-aware reconciliation](REDIS-RECOVERY-DESIGN.md). Old published/pending work is an inspection candidate, not proof of loss. Validate inspection cost, recovery latency, and query plans against realistic backlog.
 - General PEL/history cleanup beyond best-effort abandoned pre-claim cleanup; measure heartbeat/recovery cost and validate Kubernetes worker disruption.
 - Controlled manual job replay, explicit zero-retry creation semantics and workload tuning for circuit-breaker thresholds. Durable retry classification/backoff/history are implemented; publication and notification backoff remain independent.
-- Callback signing/secret management, per-application destination approvals, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery, stable IDs and platform destination authorization are implemented.
+- Per-application destination approvals, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery, stable IDs, per-application signing/rotation and platform destination authorization are implemented.
 - Validate Kubernetes PVC reuse after pod replacement; define backup/restore objectives and automate off-host backups and recurring restore drills. Configured volumes do not provide database HA or protection from losing kind nodes.
-- Safe stream/outbox retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
+- PostgreSQL outbox/history/quarantine retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers. Redis stream cleanup is implemented; throughput and protected-backlog growth need measurement.
 - Richer per-type payload contracts, admission quotas and workload/network isolation. Submission idempotency is implemented with application-scoped database uniqueness. Shared profiles disable shell and enforce outbound destinations.
 - Measure scoped pagination/summary query plans and maintain recovery runbooks.
 
@@ -92,7 +94,7 @@ POST /jobs accepts an optional Idempotency-Key. Migration 000010 adds immutable 
 
 ### Job and notification contract
 
-A caller should submit a named task, receive a job ID, inspect state/results/attempts, cancel when permitted, and receive a signed terminal event. Current completion/failure callbacks are durable but unsigned. A Go client and registered-handler API can make this reusable outside the repository.
+A caller should submit a named task, receive a job ID, inspect state/results/attempts, cancel when permitted, and receive a signed terminal event. Current completion/failure callbacks are durable and signed with per-application keys; owners configure receivers before activation. A Go client and registered-handler API can make this reusable outside the repository.
 
 Current request body example (the operator must first approve `https://example.com`; send an application Bearer key; human submission also selects team/application):
 
@@ -115,3 +117,12 @@ Pending-delivery recovery uses stored receipts, fenced inspection, bounded batch
 Delayed scheduling and cron follow reliable queue recovery. Priorities/fairness, dependencies, SSE, and a scheduler process should follow concrete demand. Workflow replay, signals, and a Temporal-style SDK are outside the initial project scope.
 
 A PostgreSQL-only queue remains a valid alternative if reducing components becomes the objective. It would replace Redis job delivery rather than add an unrelated second consumer path.
+
+## Authenticated callback delivery
+
+- Every callback is signed with an application-specific HMAC-SHA256 key; unsigned sends are forbidden.
+- Team owners stage keys, configure receivers, activate with overlap and revoke through authenticated, audited management routes. Submission API keys cannot manage signing keys.
+- New callback-bearing jobs require usable signing configuration. Existing callbacks wait durably without spending attempts when a signing key/root is unavailable; idempotent submission replay remains valid.
+- Receivers validate raw bytes, expected application, signature headers and timestamp, then durably deduplicate event IDs. Retry/replay keeps event identity and body while refreshing signature time.
+- Secrets are shown once, never included in listings/audit/logs, and derived from versioned infrastructure roots outside PostgreSQL. Configure identical root rings in API/notifier only.
+- See [design, wire contract and rotation](CALLBACK-SIGNING.md) and [Go receiver example](../backend/webhooks/README.md). Callback rate limits, retention, cancellation events and delivery-history UI remain separate work.

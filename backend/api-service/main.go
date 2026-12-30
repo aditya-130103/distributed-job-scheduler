@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/webhooks"
 	"github.com/joho/godotenv"
 )
 
@@ -38,6 +39,10 @@ func main() {
 		log.Fatal(err)
 	}
 	slog.Info("execution.policy_loaded", "shell_enabled", executionPolicy.ShellAllowed(), "approved_origins", len(executionPolicy.Origins()))
+	signingRoots, err = webhooks.LoadEnvironment()
+	if err != nil {
+		log.Fatal(err)
+	}
 	initDB()
 	defer db.Close()
 
@@ -50,6 +55,9 @@ func main() {
 	}
 	if err = db.QueryRow(context.Background(), "SELECT to_regclass('access_audit') IS NOT NULL").Scan(&ready); err != nil || !ready {
 		log.Fatal("apply platform management migration 000009 before starting API")
+	}
+	if err = db.QueryRow(context.Background(), "SELECT to_regclass('webhook_signing_keys') IS NOT NULL").Scan(&ready); err != nil || !ready {
+		log.Fatal("apply callback signing migration 000014 before starting API")
 	}
 	auth := &authServer{pool: db, config: authConfig, oidc: &oidcLogin{}}
 	initMetrics()

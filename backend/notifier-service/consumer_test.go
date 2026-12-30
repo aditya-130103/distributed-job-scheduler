@@ -64,7 +64,7 @@ func testNotifier(t *testing.T, pool *pgxpool.Pool) *notifier {
 	}
 	client := webhookClient(c.Timeout, policy)
 	t.Cleanup(client.CloseIdleConnections)
-	return &notifier{db: pool, client: client, config: c}
+	return &notifier{roots: testSigningRoots(t), db: pool, client: client, config: c}
 }
 
 func dueNow(t *testing.T, pool *pgxpool.Pool, id string) {

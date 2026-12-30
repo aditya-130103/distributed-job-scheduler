@@ -199,6 +199,27 @@ func TestOutboxMigration(t *testing.T) {
 			t.Errorf("ownership constraint accepted %s", statement)
 		}
 	}
+	// Signing migration adds metadata only; it must not seed keys for applications.
+	var signingCount int
+	if err := conn.QueryRowContext(ctx, "SELECT count(*) FROM webhook_signing_keys").Scan(&signingCount); err != nil || signingCount != 0 {
+		t.Fatalf("unexpected signing keys: %d %v", signingCount, err)
+	}
+	if _, err := conn.ExecContext(ctx, "INSERT INTO webhook_signing_keys(application_id,root_key_id,state) VALUES($1,'test','pending')", app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, "INSERT INTO webhook_signing_keys(application_id,root_key_id,state) VALUES($1,'test','pending')", app); err == nil {
+		t.Fatal("duplicate pending signing key accepted")
+	}
+	if err := migration.Migrate(13); err != nil {
+		t.Fatal(err)
+	}
+	var signingAbsent bool
+	if err := conn.QueryRowContext(ctx, "SELECT to_regclass('webhook_signing_keys') IS NULL").Scan(&signingAbsent); err != nil || !signingAbsent {
+		t.Fatalf("signing rollback: %v %v", signingAbsent, err)
+	}
+	if err := applyMigrations(migration); err != nil {
+		t.Fatal(err)
+	}
 	// Quarantine is additive; rollback/reapply must leave durable jobs intact.
 	if _, err := conn.ExecContext(ctx, `INSERT INTO stream_quarantine(stream,message_id,fingerprint,reason,field_count)
  VALUES('jobs','1000-0',repeat('0',40),'invalid_job_id',1)`); err != nil {

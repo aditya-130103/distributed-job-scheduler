@@ -75,6 +75,10 @@ The worker can begin before the publisher's log line arrives in a log collector.
 | callback.processing_failed | Claim/outcome persistence failed or ownership was lost; inspect durable state before replaying |
 | callback.replay_requested | Exhausted delivery rearmed with the same event ID and an incremented replay_count |
 | metrics.listener_failed | Metrics server could not bind; verify METRICS_ADDR and port ownership |
+| delivery.quarantined | Sanitized evidence committed; inspect stream/message ID, bounded reason, record_created and acknowledged; job state is unchanged |
+| delivery.quarantine_failed | Evidence or acknowledgement failed; inspect durable record and pending tracking; uncommitted quarantine is never acknowledged |
+| stream.maintenance_degraded | Bounded maintenance pass encountered a dependency error; protected entries remain |
+| stream.entry_deleted | DEBUG: an eligible old entry passed terminal/quarantine and consumer-group checks |
 
 Failures intentionally produced by a workload are WARN-level job events. Infrastructure failures such as failed claims, outcome writes, acknowledgements, or metrics listeners are ERROR-level events. Successful GET polling and detailed dispatcher steps are DEBUG to avoid burying lifecycle records. Request duration metrics now use route templates rather than job-specific paths.
 
@@ -98,13 +102,19 @@ jq -s --arg id 'JOB_UUID' \
 
 ## Remaining support work
 
+See [lifecycle metrics](LIFECYCLE-METRICS.md) for committed attempt/retry/terminal counters, executor duration, rate units and the limits of process-local observations. Grafana aggregates API and worker observations across replicas. Recent dashboard outcomes explicitly describe their sample; unavailable data does not display as an empty queue. Ready backlog, slot utilization and alerting remain open.
+
 - Add retention and historical pagination for job_attempts. The dashboard now shows the latest 50 durable execution attempts with start/finish and retry timing. A complete publication/event timeline remains separate; old executions are not backfilled.
 - Alert on repeated execution recovery/renewal failures and identify legacy unleased running rows. Use the [worker recovery procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment) to reproduce interrupted execution.
-- Add alerts for old pending notifications and exhausted deliveries; define retention for persisted callback attempts. Signed callbacks and per-destination capacity limits remain pending; destination authorization is implemented.
+- Add alerts for old pending notifications and exhausted deliveries; define retention for persisted callback attempts. Per-destination capacity limits remain pending; callback signing and destination authorization are implemented.
 - Add centralized collection, retention/rotation, and alerts for old outbox events, stale running claims, unread lag, and pending-entry age. Local demo log files are not rotated.
-- Add readiness endpoints and actual dependency health to the UI. Its current health card summarizes job outcomes rather than testing dependencies.
-- Implement the dashboard Logs/Analytics/Settings routes or remove their placeholder links; they currently return 404. A useful support Logs page needs authenticated access and a real log/event backend.
+- Add readiness endpoints and actual dependency health to the UI. The recent-outcomes card summarizes jobs and does not test dependencies.
+- Add a dashboard support Logs page only with authenticated access and a real log/event backend. Team settings and signing-key management are implemented.
 - Separate read-path database failures from genuine 404 responses and return stable API error codes. Audit all HTTP rejection logs without recording submitted payloads.
-- Fix the pre-existing job-detail polling effect lint errors and add server-side job pagination before using the UI for large histories.
+- Measure existing scoped pagination/summary queries at realistic cardinality before using the UI for large histories.
 
-See [durable dispatch limits](DURABLE-DISPATCH.md) and [architecture](ARCHITECTURE.md). More detailed logs do not provide exactly-once external effects or recovery of abandoned running executions.
+See [durable dispatch limits](DURABLE-DISPATCH.md) and [architecture](ARCHITECTURE.md). Logs do not provide exactly-once external effects; interrupted execution recovery depends on the implemented database leases and durable outbox.
+
+## Callback authentication support
+
+`callback.started` includes `application_id` and `signing_key_id` alongside the durable event/job IDs. `callback.signing_deferred` means the pending callback has no usable active key/root; inspect owner key metadata and API/notifier root configuration. It is not an HTTP failure and consumes no delivery attempt. The notification API exposes `deferred_reason=signing_key_unavailable` and its next check time. Never log root values, signing secrets, full signature headers or receiver key files. See [signing operations](CALLBACK-SIGNING.md).

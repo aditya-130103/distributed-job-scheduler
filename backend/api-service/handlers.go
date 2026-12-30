@@ -249,7 +249,7 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	var current Job
-	err = db.QueryRow(ctx, "SELECT type,payload,COALESCE(callback_url,'') FROM jobs j WHERE j.id=$1 AND j.status='pending' AND j.retry_count=0 AND "+scopeSQL("j", 2), append([]any{id}, scope.args()...)...).Scan(&current.Type, &current.Payload, &current.CallbackURL)
+	err = db.QueryRow(ctx, "SELECT type,payload,COALESCE(callback_url,''),application_id::text FROM jobs j WHERE j.id=$1 AND j.status='pending' AND j.retry_count=0 AND "+scopeSQL("j", 2), append([]any{id}, scope.args()...)...).Scan(&current.Type, &current.Payload, &current.CallbackURL, &current.ApplicationID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeMutationConflict(ctx, w, scope, id, "job can only be edited before its first execution")
 		return
@@ -266,6 +266,10 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := executionPolicy.ValidateJob(current.Type, current.Payload, current.CallbackURL); err != nil {
 		rejectExecution(w, r, scope, current.Type, err)
+		return
+	}
+	if err := requireCallbackSigning(ctx, db, current.ApplicationID, current.CallbackURL); err != nil {
+		respondError(w, err)
 		return
 	}
 	tag, err := db.Exec(ctx, `UPDATE jobs j

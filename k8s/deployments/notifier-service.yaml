@@ -17,6 +17,16 @@ spec:
           image: notifier-service:v1
           imagePullPolicy: Never
           env:
+            - name: WEBHOOK_SIGNING_ROOT_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: scheduler-webhooks
+                  key: WEBHOOK_SIGNING_ROOT_KEYS
+            - name: WEBHOOK_ACTIVE_SIGNING_ROOT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: scheduler-webhooks
+                  key: WEBHOOK_ACTIVE_SIGNING_ROOT_ID
             - name: ALLOW_SHELL_JOBS
               valueFrom:
                 configMapKeyRef:

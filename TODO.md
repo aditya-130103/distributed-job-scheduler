@@ -4,7 +4,7 @@ A checked item completes the action stated: configuring a manifest does not comp
 
 ## Destination circuit breakers (S07/S08/S14)
 
-Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). The next focus is lifecycle metrics and Kubernetes/load validation below.
+Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). The next focus is application probes and drain-aware termination (S15), followed by deployment isolation and measured scaling. PostgreSQL retention and off-host backups remain open.
 
 - [x] Define circuit identity for approved destinations, with separate job and callback traffic; classify outage signals and define cooldown, half-open probes and maximum deferral age
 - [x] Coordinate state and expiring probe ownership across worker/notifier replicas; define behavior when the coordination store is unavailable
@@ -51,12 +51,13 @@ Designs: [team access](docs/TEAM-ACCESS-DESIGN.md), [onboarding](docs/PLATFORM-O
 
 ## Callback delivery (S07)
 
-Design: [durable notifications](docs/WEBHOOK-DELIVERY.md).
+Designs: [durable notifications](docs/WEBHOOK-DELIVERY.md), [callback signing](docs/CALLBACK-SIGNING.md).
 
 - [x] Atomically create completion/final-failure notifications; persist bounded callback attempts, retry times and fenced crash recovery
 - [x] Provide scoped delivery/history inspection and exhausted-callback replay without rerunning the job
 - [x] Enforce platform destination policy and stable notification IDs for receiver deduplication
-- [ ] Sign callbacks and define signing-secret rotation
+- [x] Sign callbacks with per-application keys; provide owner-managed staging/activation/overlap/revocation, protected root rotation and a verified Go receiver with durable deduplication
+- [x] Validate missing-key deferral without spending attempts, tamper rejection, cross-application isolation, rotation, duplicate delivery after receiver/notifier restart, and dashboard secret clearing
 - [ ] Add per-destination traffic limits and safe delivery/attempt retention
 - [ ] Define cancellation-event semantics and add callback status/history/replay to the dashboard
 
@@ -69,7 +70,8 @@ Design: [durable notifications](docs/WEBHOOK-DELIVERY.md).
 - [x] Document architecture, recovery, access, policy, migrations and the reproducible local platform
 - [ ] Add API versioning/OpenAPI and richer HTTP method/header/body contracts with validation
 - [ ] Add type/time filters and payload-light lists; measure pagination/summary query plans at realistic cardinality
-- [ ] Add a Go client and an example consuming application covering submit, execute and verified callback handling
+- [x] Add a signed Go callback receiver example with transactional inbox and business-result writes
+- [ ] Add a Go client and expand the consuming example to cover submission and execution
 - [ ] Define registered-handler contracts and routing to compatible workers when custom handlers are needed
 - [ ] Improve domain/repository boundaries incrementally and configure hosted database TLS; module consolidation is a design choice
 - [ ] Add optional SSE updates after measuring the existing bounded polling

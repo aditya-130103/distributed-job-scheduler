@@ -19,6 +19,9 @@ import (
 func useTestDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	previous := db
+	previousRoots := signingRoots
+	signingRoots = testSigningRoots(t)
+	t.Cleanup(func() { signingRoots = previousRoots })
 	db = integrationDB(t)
 	t.Cleanup(func() { db = previous })
 	return db

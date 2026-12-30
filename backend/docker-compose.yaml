@@ -42,6 +42,8 @@ services:
       context: .
       dockerfile: api-service/Dockerfile
     environment:
+      WEBHOOK_SIGNING_ROOT_KEYS: ${WEBHOOK_SIGNING_ROOT_KEYS:?Configure callback signing roots}
+      WEBHOOK_ACTIVE_SIGNING_ROOT_ID: ${WEBHOOK_ACTIVE_SIGNING_ROOT_ID:?Configure active callback signing root}
       ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
       EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://localhost:3000}
@@ -102,6 +104,8 @@ services:
       context: .
       dockerfile: notifier-service/Dockerfile
     environment:
+      WEBHOOK_SIGNING_ROOT_KEYS: ${WEBHOOK_SIGNING_ROOT_KEYS:?Configure callback signing roots}
+      WEBHOOK_ACTIVE_SIGNING_ROOT_ID: ${WEBHOOK_ACTIVE_SIGNING_ROOT_ID:?Configure active callback signing root}
       ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
       EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       DB_USER: ${DB_USER}

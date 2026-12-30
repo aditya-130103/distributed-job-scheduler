@@ -691,3 +691,7 @@ distributed-job-scheduler/
 ```
 
 ---
+
+### Verified callbacks
+
+Callbacks use application-specific HMAC-SHA256 signatures. Owners configure keys under **Settings → Callbacks**, with staging, activation, overlap and revocation. See [callback signing](docs/CALLBACK-SIGNING.md) and the [Go receiver example](backend/webhooks/README.md). Local upgrades should rerun `dev/platform.sh init` to add infrastructure signing configuration while preserving credentials.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/aditya-130103/distributed-job-scheduler/backend/circuitbreaker"
 	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/webhooks"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -46,6 +47,8 @@ func loadNotifierConfig() (notifierConfig, error) {
 }
 
 type notification struct {
+	ApplicationID, SigningKeyID  string
+	signingSecret                []byte
 	Circuit                      circuitbreaker.Permit
 	ID, JobID, URL, Token        string
 	Payload                      []byte
@@ -54,6 +57,7 @@ type notification struct {
 }
 
 type notifier struct {
+	roots  *webhooks.RootRing
 	policy *executionpolicy.Policy
 	db     *pgxpool.Pool
 	client *http.Client
@@ -139,6 +143,29 @@ func (n *notifier) claim(ctx context.Context) (*notification, bool, error) {
 		slog.Warn("callback.circuit_wait_expired", "event_id", d.ID, "job_id", d.JobID)
 		return nil, true, nil
 	}
+	d.SendUntil = time.Now().Add(n.config.Timeout)
+	// Resolve immutable job ownership and the current key before spending an attempt.
+	var root string
+	err = tx.QueryRow(ctx, `SELECT j.application_id::text,COALESCE(k.id::text,''),COALESCE(k.root_key_id,'')
+ FROM jobs j LEFT JOIN webhook_signing_keys k ON k.application_id=j.application_id AND k.state='active'
+ WHERE j.id=$1`, d.JobID).Scan(&d.ApplicationID, &d.SigningKeyID, &root)
+	if err != nil {
+		return nil, false, err
+	}
+	d.signingSecret, err = n.roots.Derive(root, d.ApplicationID, d.SigningKeyID)
+	if err != nil {
+		_, err = tx.Exec(ctx, `UPDATE webhook_deliveries SET deferred_reason='signing_key_unavailable',
+   next_attempt_at=LEAST(clock_timestamp()+interval '30 seconds',circuit_wait_started_at+interval '1 hour'),
+   updated_at=clock_timestamp() WHERE id=$1`, d.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		if err = tx.Commit(ctx); err != nil {
+			return nil, false, err
+		}
+		slog.Warn("callback.signing_deferred", "event_id", d.ID, "application_id", d.ApplicationID, "reason", "signing_key_unavailable")
+		return nil, true, nil
+	}
 	origin := ""
 	if n.policy == nil || n.policy.ValidateURL(d.URL) == nil {
 		origin = circuitbreaker.Origin(d.URL)
@@ -167,7 +194,6 @@ func (n *notifier) claim(ctx context.Context) (*notification, bool, error) {
 	d.Circuit = decision.Permit
 	// The local send deadline includes commit time and is shorter than the
 	// database lease. Do not begin HTTP after this deadline.
-	d.SendUntil = time.Now().Add(n.config.Timeout)
 	err = tx.QueryRow(ctx, `UPDATE webhook_deliveries SET status='in_flight',attempt_count=attempt_count+1,deferred_reason=NULL,
 		claim_token=gen_random_uuid(),claim_until=clock_timestamp()+($2 * interval '1 millisecond'),
 		next_attempt_at=clock_timestamp()+($2 * interval '1 millisecond'),updated_at=clock_timestamp()
@@ -262,7 +288,7 @@ func (n *notifier) processOne(ctx context.Context) (bool, error) {
 	if err != nil || d == nil {
 		return worked, err
 	}
-	slog.Info("callback.started", "event_id", d.ID, "job_id", d.JobID, "callback_attempt", d.Attempt, "replay_count", d.Replay)
+	slog.Info("callback.started", "event_id", d.ID, "application_id", d.ApplicationID, "signing_key_id", d.SigningKeyID, "job_id", d.JobID, "callback_attempt", d.Attempt, "replay_count", d.Replay)
 	sendCtx, cancel := context.WithDeadline(ctx, d.SendUntil)
 	result := sendWebhook(sendCtx, n.client, *d)
 	cancel()

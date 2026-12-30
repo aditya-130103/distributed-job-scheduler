@@ -70,6 +70,7 @@ func integrationDB(t *testing.T) *pgxpool.Pool {
 	if _, err := pool.Exec(ctx, `
  INSERT INTO teams(id,name,slug) VALUES('10000000-0000-0000-0000-000000000001','Fixture','fixture');
  INSERT INTO applications(id,team_id,name,slug) VALUES('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','Fixture','fixture');
+ INSERT INTO webhook_signing_keys(id,application_id,root_key_id,state,activated_at) VALUES('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','test','active',now());
  ALTER TABLE jobs ALTER COLUMN team_id SET DEFAULT '10000000-0000-0000-0000-000000000001';
  ALTER TABLE jobs ALTER COLUMN application_id SET DEFAULT '20000000-0000-0000-0000-000000000001';`); err != nil {
 		t.Fatal(err)

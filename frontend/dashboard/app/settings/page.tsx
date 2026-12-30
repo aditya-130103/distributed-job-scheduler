@@ -2,6 +2,7 @@
 import { useEffect, useState, useRef } from "react";
 import { apiFetch } from "../lib/api";
 import { useAccess } from "../components/AccessProvider";
+import WebhookKeys from "../components/WebhookKeys";
 import Navbar from "../components/Navbar";
 import PersonPicker, { Person } from "../components/PersonPicker";
 import AuditHistory, { AuditEvent } from "../components/AuditHistory";
@@ -75,7 +76,7 @@ export default function SettingsPage() {
         if (!c.signal.aborted) setAuditLoading(false);
       });
     return () => c.abort();
-  }, [base, canManage]);
+  }, [base, canManage, tab]);
   useEffect(() => {
     if (!appID || !canManage) return;
     const c = new AbortController();
@@ -139,26 +140,28 @@ export default function SettingsPage() {
       />
       <main className="p-6 space-y-5 max-w-6xl w-full">
         <nav aria-label="Team settings" className="flex flex-wrap gap-2">
-          {["applications", "members", "keys", "audit"].map((item) => (
-            <button
-              key={item}
-              aria-pressed={tab === item}
-              disabled={busy}
-              onClick={() => {
-                revision.current++;
-                setTab(item);
-                setSecret("");
-                setConfirmation(null);
-                setNotice("");
-                setError("");
-              }}
-              className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${tab === item ? "border-indigo-600 bg-indigo-600 text-white" : "border-[#E5E7EB] bg-white text-gray-600 hover:bg-gray-50"}`}
-            >
-              {item === "audit"
-                ? "Access history"
-                : item[0].toUpperCase() + item.slice(1)}
-            </button>
-          ))}
+          {["applications", "members", "keys", "callbacks", "audit"].map(
+            (item) => (
+              <button
+                key={item}
+                aria-pressed={tab === item}
+                disabled={busy}
+                onClick={() => {
+                  revision.current++;
+                  setTab(item);
+                  setSecret("");
+                  setConfirmation(null);
+                  setNotice("");
+                  setError("");
+                }}
+                className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${tab === item ? "border-indigo-600 bg-indigo-600 text-white" : "border-[#E5E7EB] bg-white text-gray-600 hover:bg-gray-50"}`}
+              >
+                {item === "audit"
+                  ? "Access history"
+                  : item[0].toUpperCase() + item.slice(1)}
+              </button>
+            ),
+          )}
         </nav>
         {error && (
           <p role="alert" className="bg-red-50 text-red-700 rounded-lg p-3">
@@ -204,6 +207,7 @@ export default function SettingsPage() {
             </div>
           </div>
         )}
+        {tab === "callbacks" && <WebhookKeys key={scope.teamID} />}
         {tab === "applications" && (
           <section className="bg-white border rounded-xl p-5 space-y-5">
             <h2 className="font-semibold text-lg">Applications</h2>

@@ -26,7 +26,7 @@ func TestWebhookHTTPPolicy(t *testing.T) {
 			defer server.Close()
 			client := testWebhookClient(t, server.URL, time.Second)
 			defer client.CloseIdleConnections()
-			result := sendWebhook(context.Background(), client, notification{ID: "event", URL: server.URL, Payload: []byte("{}")})
+			result := sendWebhook(context.Background(), client, signedTestNotification(t, server.URL))
 			if result.Status != tc.code || result.Retry != tc.retry || (result.Error == "") != (tc.code < 300) {
 				t.Fatalf("policy: %+v", result)
 			}
@@ -53,7 +53,7 @@ func TestWebhookDeadlineAndRetryAfter(t *testing.T) {
 	defer cancel()
 	client := testWebhookClient(t, server.URL, time.Second)
 	defer client.CloseIdleConnections()
-	result := sendWebhook(ctx, client, notification{URL: server.URL, Payload: []byte("{}")})
+	result := sendWebhook(ctx, client, signedTestNotification(t, server.URL))
 	if result.Error != "request_timed_out" || !result.Retry {
 		t.Fatalf("deadline: %+v", result)
 	}
