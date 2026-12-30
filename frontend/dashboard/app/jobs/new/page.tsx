@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Send } from "lucide-react";
 import { useAccess } from "../../components/AccessProvider";
 import { createJob } from "../../lib/api";
-import { JobType } from "../../lib/types";
+import { CreateJobRequest, JobType } from "../../lib/types";
 import Navbar from "../../components/Navbar";
 
 const JOB_TYPES: { value: JobType; label: string; description: string }[] = [
@@ -44,6 +44,8 @@ export default function NewJobPage() {
   const [callbackUrl, setCallbackUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const submission = useRef<{ request: string; key: string } | null>(null);
 
   function handleTypeChange(t: JobType) {
     setType(t);
@@ -56,6 +58,8 @@ export default function NewJobPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (inFlight.current) return;
+    inFlight.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -67,23 +71,26 @@ export default function NewJobPage() {
         setSubmitting(false);
         return;
       }
-      const job = await createJob(
-        {
-          application_id: applicationID,
-          type,
-          payload: parsedPayload,
-          max_retries: maxRetries,
-          timeout_seconds: timeoutSeconds,
-          callback_url: callbackUrl || undefined,
-        },
-        scope,
-      );
+      const request: CreateJobRequest = {
+        application_id: applicationID,
+        type,
+        payload: parsedPayload,
+        max_retries: maxRetries,
+        timeout_seconds: timeoutSeconds,
+        callback_url: callbackUrl || undefined,
+      };
+      const serialized = JSON.stringify(request);
+      if (submission.current?.request !== serialized) {
+        submission.current = { request: serialized, key: crypto.randomUUID() };
+      }
+      const job = await createJob(request, scope, submission.current.key);
       if (!alive.current) return;
       router.push(`/jobs/${job.id}?team_id=${job.team_id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to create job");
     } finally {
-      setSubmitting(false);
+      inFlight.current = false;
+      if (alive.current) setSubmitting(false);
     }
   }
 

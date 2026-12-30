@@ -83,6 +83,7 @@ The original make up / make frontend developer setup remains available for separ
 | [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
 | [Durable notifications](docs/WEBHOOK-DELIVERY.md) | Completion/failure callbacks, persisted retries, notifier crash recovery, inspection and replay |
 | [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Implemented ownership, OIDC login, application keys, scoped dashboard, and staged rollout; [operations guide](docs/TEAM-ACCESS.md) |
+| [Submission idempotency](docs/SUBMISSION-IDEMPOTENCY.md) | Application-scoped keys, concurrent submissions, replay/conflict rules, migration and client usage |
 | [Execution policy](docs/EXECUTION-POLICY.md) | Default shell denial, approved HTTP/callback destinations, checked DNS/IP connections, configuration and failure behavior |
 | [Platform onboarding](docs/PLATFORM-ONBOARDING.md) | Why administrators create teams, owner permissions, identity lookup, atomic audit and key rotation; [local walkthrough](docs/LOCAL-PLATFORM.md) |
 | [Persistent storage and recovery](docs/PERSISTENCE.md) | Volume choices, Redis AOF, existing-install cutover, backup/restore, and durability limits |
@@ -120,7 +121,7 @@ flowchart LR
 
 The outbox preserves publication obligations for new work, execution retries, and recovered worker leases while PostgreSQL remains intact. External effects are not exactly-once; HTTP receivers must honor the stable Idempotency-Key to deduplicate retries. Callbacks use their own stable event ID for receiver deduplication. Legacy running rows without leases and historical callbacks without delivery records require manual handling. Dispatch, delivery inspection, and execution recovery have separate timing controls.
 
-See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000008 using the [staged ownership procedure](docs/TEAM-ACCESS.md#existing-installation-staged-migration) before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
+See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000010 using the [staged ownership procedure](docs/TEAM-ACCESS.md#existing-installation-staged-migration) before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
 
 ### Services
 
@@ -390,6 +391,12 @@ Response `201`:
   ...
 }
 ```
+
+### Retry a submission safely
+
+Send a stable `Idempotency-Key` header for one intended submission. The first request creates a job with 201. Repeating the same application/key/request returns 200 with the original job's current status and `Idempotency-Replayed: true`. Different content under the same key returns 409. Without a key, requests create independent jobs.
+
+Keys are scoped to applications, survive API restarts and API-key rotation, and remain protected while the job record exists. The dashboard reuses a key after an uncertain response while the form remains open; application clients should persist operation keys across their own restarts. Apply migration 000010 before updating APIs. See [design and examples](docs/SUBMISSION-IDEMPOTENCY.md).
 
 ### List all jobs
 

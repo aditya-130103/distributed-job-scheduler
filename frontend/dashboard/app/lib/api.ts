@@ -52,10 +52,14 @@ export function jobSummary(scope: Scope, signal?: AbortSignal) {
 export function getJob(id: string, scope: Scope, signal?: AbortSignal) {
   return apiFetch<Job>(scoped(`/jobs/${id}`, scope), { signal });
 }
-export function createJob(req: CreateJobRequest, scope: Scope) {
+export function createJob(
+  req: CreateJobRequest,
+  scope: Scope,
+  idempotencyKey: string,
+) {
   return apiFetch<Job>(scoped("/jobs", scope), {
     method: "POST",
-    headers: { "X-CSRF-Token": scope.csrf },
+    headers: { "X-CSRF-Token": scope.csrf, "Idempotency-Key": idempotencyKey },
     body: JSON.stringify(req),
   });
 }

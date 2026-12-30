@@ -56,6 +56,8 @@ The worker can begin before the publisher's log line arrives in a log collector.
 | execution.recovered | Expired execution became the next pending attempt or terminal failure; its retry/DLQ outbox event is committed even if Redis is down |
 | execution.recovery_failed | Recovery database transaction failed; inspect error, constraints, and dependency health |
 | execution.policy_loaded | Startup settings accepted; inspect shell_enabled and approved_origins counts |
+| job.submission_replayed | An authorized POST retry returned the existing job; no new job/outbox event |
+| job.submission_conflict | The same application/key was reused with changed content; return 409 and preserve the original job |
 | job.rejected | Admission policy refused a create/edit; inspect reason and authorized scope, with no job/outbox mutation |
 | job.execution_blocked | Queued work violates the current policy; inspect reason, then confirm job.failed/outcome commit |
 | job.claim_skipped / delivery.skipped | Current durable state or attempt is ineligible; inspect current_status and current_attempt |
@@ -73,7 +75,7 @@ Failures intentionally produced by a workload are WARN-level job events. Infrast
 
 Recovery repairs and degraded inspections are WARN; healthy per-entry observations and superseded repairs are DEBUG. API /metrics includes delivery_inspections_total and delivery_repairs_total with bounded outcome/reason labels. Correlate delivery.rearmed → outbox.published → job.started using job_id, event_id, and attempt. See [recovery design](REDIS-RECOVERY-DESIGN.md) for thresholds and exclusions.
 
-These structured events omit job payloads, HTTP destinations, and callback URLs. Policy and HTTP transport errors use sanitized reason codes; URLs, query strings and credentials are omitted. Trusted shell jobs still inherit stdout/stderr; their command output is not covered by this redaction or guaranteed to be JSON.
+These structured events omit job payloads, HTTP destinations, callback URLs, submission keys and request fingerprints. Policy and HTTP transport errors use sanitized reason codes; URLs, query strings and credentials are omitted. Trusted shell jobs still inherit stdout/stderr; their command output is not covered by this redaction or guaranteed to be JSON.
 
 ## Reading local logs
 

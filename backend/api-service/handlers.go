@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
@@ -133,10 +134,6 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "invalid type. allowed types are: noop, http_call, shell", http.StatusBadRequest)
 		return
 	}
-	if err := executionPolicy.ValidateJob(req.Type, req.Payload, req.CallbackURL); err != nil {
-		rejectExecution(w, r, scope, req.Type, err)
-		return
-	}
 	if req.MaxRetries < 0 {
 		writeError(w, "max_retries must be >= 0", http.StatusBadRequest)
 		return
@@ -166,18 +163,41 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
+	identity, err := identifySubmission(r.Header, job)
+	if err != nil {
+		respondError(w, err)
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	if err := persistJob(ctx, job); err != nil {
-		requestLogger(r, scope).Error("job.accept_failed", "job_id", job.ID, "error", logError(err))
+	accepted, replayed, err := persistJob(ctx, job, identity)
+	if err != nil {
+		if executionpolicy.IsViolation(err) {
+			rejectExecution(w, r, scope, job.Type, err)
+			return
+		}
 		var denied *apiError
 		if errors.As(err, &denied) {
+			if denied.code == http.StatusConflict {
+				requestLogger(r, scope).Warn("job.submission_conflict", "reason", denied.message)
+			}
 			respondError(w, err)
 		} else {
+			requestLogger(r, scope).Error("job.accept_failed", "job_id", job.ID, "error", logError(err))
 			writeError(w, "failed to persist job", 500)
 		}
 		return
+	}
+	job = accepted
+	if replayed {
+		w.Header().Set("Idempotency-Replayed", "true")
+		requestLogger(r, scope).Info("job.submission_replayed", "job_id", job.ID, "status", job.Status)
+		writeJSON(w, http.StatusOK, job)
+		return
+	}
+	if identity.keyHash != nil {
+		w.Header().Set("Idempotency-Replayed", "false")
 	}
 	jobsSubmittedTotal.WithLabelValues(job.Type).Inc()
 	requestLogger(r, scope).Info("job.accepted", "job_id", job.ID, "job_type", job.Type,

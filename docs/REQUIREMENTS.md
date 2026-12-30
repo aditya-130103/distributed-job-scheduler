@@ -50,7 +50,7 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 - Callback signing/secret management, per-application destination approvals, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery, stable IDs and platform destination authorization are implemented.
 - Validate Kubernetes PVC reuse after pod replacement; define backup/restore objectives and automate off-host backups and recurring restore drills. Configured volumes do not provide database HA or protection from losing kind nodes.
 - Safe stream/outbox retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
-- Submission idempotency, richer per-type payload contracts, admission quotas and workload/network isolation. Shared profiles disable shell and enforce outbound destinations.
+- Richer per-type payload contracts, admission quotas and workload/network isolation. Submission idempotency is implemented with application-scoped database uniqueness. Shared profiles disable shell and enforce outbound destinations.
 - Measure scoped pagination/summary query plans and maintain recovery runbooks.
 
 ## Application integration target
@@ -77,6 +77,10 @@ Migration 000009 adds owner roles, platform administration, key metadata and acc
 ### Execution boundary
 
 Implemented and validated: [execution policy](EXECUTION-POLICY.md) denies shell by default, requires operator-approved HTTP/callback origins, validates DNS/IPs at connection time, and enforces rules at admission and execution. Redirects and environment proxies are disabled. Denied queued jobs fail durably without execution retries; forbidden callbacks exhaust without sending. The dashboard reflects the available types and origins. No migration is required; deploy the same settings across API/worker/notifier. Network isolation and sandboxed custom handlers remain follow-ups.
+
+### Submission idempotency
+
+POST /jobs accepts an optional Idempotency-Key. Migration 000010 adds immutable key/request hashes to jobs and a unique application/key index. A matching retry returns the original job's current state with 200; changed content returns 409. New work still atomically commits job and outbox with 201. Replays do not create events, reset state or increment new-submission metrics. Current authorization applies to each request; protection lasts while the job record remains. The dashboard retains a key for unchanged retries within the mounted form. See [contract, flow and rollout](SUBMISSION-IDEMPOTENCY.md).
 
 ### Job and notification contract
 

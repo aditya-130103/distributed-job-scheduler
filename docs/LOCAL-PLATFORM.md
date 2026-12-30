@@ -80,6 +80,10 @@ The key chooses the application's ownership automatically. It cannot create team
 
 The default profile permits no-op jobs. Shell is disabled, and HTTP jobs/callbacks require a platform operator to configure approved origins. Follow [execution policy configuration](EXECUTION-POLICY.md#apply-an-approved-destination-locally), preserve the secrets already in `.local/platform.env`, then run `dev/platform.sh up` and refresh the dashboard. Team/application registration does not grant outbound destination access.
 
+## Upgrade submission idempotency
+
+Run `dev/platform.sh up` to build the updated migration/API/dashboard images and apply migration 000010 before the new API starts. Existing jobs and identities are preserved. The new migration adds nullable submission hashes and an application/key unique index; it does not guess keys for old jobs. Keep the columns if reverting application binaries, because dropping them removes deduplication history. See [the submission guide](SUBMISSION-IDEMPOTENCY.md) for retry examples and rollout limits.
+
 ## Observe and restart
 
 ```sh

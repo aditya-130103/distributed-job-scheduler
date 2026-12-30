@@ -222,6 +222,10 @@ Resending a missing message for the same pending attempt is delivery recovery, n
 
 The publisher does not trim streams to an arbitrary MAXLEN. Safe retention and outbox cleanup still need implementation; retained data grows until an operator applies a considered policy. Published outbox rows are retained for delivery inspection. Abandoned pre-claim PEL cleanup is best effort; it is not general history garbage collection.
 
+## Submission retries
+
+The [submission-idempotency contract](SUBMISSION-IDEMPOTENCY.md) distinguishes a repeated POST from a new intended job. Clients reuse an application-scoped key; PostgreSQL uniqueness protects all API replicas. Key/request hashes commit with the job and its initial outbox event, and a matching replay returns current job state without another event. This protects creation; worker execution and external HTTP effects retain their existing at-least-once boundaries.
+
 ## Guarantees and remaining gaps
 
 The outbox fixes the old split-write failure: a job could previously commit in PostgreSQL, fail Redis publication, return 201, and never reach a worker. Publication now remains durably retryable while the database is intact.

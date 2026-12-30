@@ -40,6 +40,8 @@ Implemented access boundary: [design](docs/TEAM-ACCESS-DESIGN.md) and [setup/upg
 - [ ] Define safe Redis/outbox retention and cleanup of old PEL remnants/tombstones
 - [x] [Durable completion/failure webhooks](docs/WEBHOOK-DELIVERY.md): atomic notification creation, bounded sends, persisted retries/attempts, crash recovery, inspection and exhausted-delivery replay
 - [ ] Sign webhooks, add per-destination limits and safe delivery-history retention; scoped replay and platform destination authorization are implemented
+- [x] Add [submission idempotency](docs/SUBMISSION-IDEMPOTENCY.md): application-scoped keys, immutable original fingerprints, database uniqueness, replay/current-state responses and conflicts
+- [x] Forward idempotency headers through the dashboard proxy and retain keys for unchanged form retries; test concurrency, rollback and authorization
 - [ ] Add delayed job retries, explicit zero-retry submission semantics, and attempt history
 - [ ] Test KEDA scale-up/down under load with bounded execution slots and recovery
 - [ ] Define workload and latency/recovery objectives; benchmark sustained load, bursts, and replica scaling before claiming heavy-load capacity

@@ -32,9 +32,11 @@ async function proxy(
   if (!routes[request.method]?.some((pattern) => pattern.test(path)))
     return Response.json({ error: "route not found" }, { status: 404 });
   const headers = new Headers();
-  for (const name of ["cookie", "origin", "x-csrf-token", "content-type"]) {
+  for (const name of [
+    "cookie", "origin", "x-csrf-token", "content-type", "idempotency-key",
+  ]) {
     const value = request.headers.get(name);
-    if (value) headers.set(name, value);
+    if (value !== null) headers.set(name, value);
   }
   // Fixed destination; Go authenticates the original user session.
   let body: Uint8Array | undefined;
@@ -81,7 +83,9 @@ async function proxy(
       Vary: "Cookie",
       "Referrer-Policy": "no-referrer",
     });
-    for (const name of ["content-type", "location", "x-request-id"]) {
+    for (const name of [
+      "content-type", "location", "x-request-id", "idempotency-replayed",
+    ]) {
       const value = upstream.headers.get(name);
       if (value) output.set(name, value);
     }
