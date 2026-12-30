@@ -59,7 +59,8 @@ export default function DashboardPage() {
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
     .slice(0, 6);
 
-  const subtitle = lastUpdated
+  const unavailable = loading || error !== null;
+  const subtitle = error ? "Refresh failed · retrying every 5s" : lastUpdated
     ? `Updated ${timeAgo(lastUpdated)} · auto-refresh every 5s`
     : "Loading…";
 
@@ -78,28 +79,28 @@ export default function DashboardPage() {
         <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
           <DashboardCard
             title="Total Jobs"
-            value={loading ? "—" : stats.total}
+            value={unavailable ? "—" : stats.total}
             icon={<Briefcase size={18} className="text-[#6366F1]" />}
             iconBg="bg-indigo-50"
-            description="all time"
+            description="stored jobs in selected scope"
           />
           <DashboardCard
             title="Running"
-            value={loading ? "—" : stats.running}
+            value={unavailable ? "—" : stats.running}
             icon={<Loader2 size={18} className={`text-blue-600 ${stats.running > 0 ? "animate-spin" : ""}`} />}
             iconBg="bg-blue-50"
             description="currently executing"
           />
           <DashboardCard
             title="Completed"
-            value={loading ? "—" : stats.completed}
+            value={unavailable ? "—" : stats.completed}
             icon={<CheckCircle2 size={18} className="text-[#10B981]" />}
             iconBg="bg-emerald-50"
             description="successfully finished"
           />
           <DashboardCard
             title="Failed"
-            value={loading ? "—" : stats.failed}
+            value={unavailable ? "—" : stats.failed}
             icon={<CircleX size={18} className="text-[#EF4444]" />}
             iconBg="bg-red-50"
             description="need attention"
@@ -109,8 +110,8 @@ export default function DashboardPage() {
         {/* Middle row: Queue overview + Running jobs */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
           <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
-            <h2 className="text-[15px] font-semibold text-[#111827] mb-4">Queue Overview</h2>
-            {loading ? <Skeleton /> : <QueueOverview counts={stats} />}
+            <h2 className="text-[15px] font-semibold text-[#111827] mb-4">Job Status Overview</h2>
+            {error ? <Unavailable /> : loading ? <Skeleton /> : <QueueOverview counts={stats} />}
           </div>
 
           <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
@@ -122,7 +123,7 @@ export default function DashboardPage() {
                 </span>
               )}
             </div>
-            {loading ? <Skeleton /> : <RunningJobs jobs={running} pendingCount={stats.pending} />}
+            {error ? <Unavailable /> : loading ? <Skeleton /> : <RunningJobs jobs={running} pendingCount={stats.pending} totalRunning={stats.running} />}
           </div>
         </div>
 
@@ -139,7 +140,7 @@ export default function DashboardPage() {
                 View all →
               </Link>
             </div>
-            {loading ? (
+            {error ? <Unavailable /> : loading ? (
               <div className="py-12 flex justify-center text-[#6B7280] text-sm">Loading…</div>
             ) : (
               <JobTable jobs={recent} />
@@ -150,18 +151,22 @@ export default function DashboardPage() {
           <div className="flex flex-col gap-4">
             <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
               <h2 className="text-[15px] font-semibold text-[#111827] mb-3">Updates from Recent Jobs</h2>
-              {loading ? <Skeleton /> : <ActivityFeed jobs={jobs} />}
+              {error ? <Unavailable /> : loading ? <Skeleton /> : <ActivityFeed jobs={jobs} />}
             </div>
 
             <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
-              <h2 className="text-[15px] font-semibold text-[#111827] mb-4">Recent Job Health (up to 50)</h2>
-              {loading ? <Skeleton /> : <SystemHealth jobs={jobs} />}
+              <h2 className="text-[15px] font-semibold text-[#111827] mb-4">Recent Job Outcomes (up to 50)</h2>
+              {error ? <Unavailable /> : loading ? <Skeleton /> : <SystemHealth jobs={jobs} />}
             </div>
           </div>
         </div>
       </main>
     </div>
   );
+}
+
+function Unavailable() {
+  return <p className="py-8 text-center text-sm text-[#6B7280]">Job data unavailable. Retrying shortly.</p>;
 }
 
 function Skeleton() {

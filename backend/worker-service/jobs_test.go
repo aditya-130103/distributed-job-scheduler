@@ -61,6 +61,8 @@ func assertPending(t *testing.T, client *redis.Client, want int64) {
 
 func TestConcurrentDuplicateDeliveryExecutesOnce(t *testing.T) {
 	pool, client := integrationDB(t), integrationRedis(t)
+	before := jobMetricSnapshot(t, "noop")
+	defer func() { assertJobMetricDelta(t, "noop", before, jobMetricCounts{completedAttempts: 1, completed: 1}) }()
 	id := seedJob(t, pool, "pending", 0, 1)
 	messages := deliveries(t, client, id, 0, 2)
 	var calls atomic.Int32
@@ -131,6 +133,10 @@ func TestCancelledTerminalAndStaleAttemptsDoNotExecute(t *testing.T) {
 
 func TestRetryAndFailurePublishDurableEvents(t *testing.T) {
 	pool, client := integrationDB(t), integrationRedis(t)
+	before := jobMetricSnapshot(t, "noop")
+	defer func() {
+		assertJobMetricDelta(t, "noop", before, jobMetricCounts{failedAttempts: 2, retries: 1, failed: 1})
+	}()
 	id := seedJob(t, pool, "pending", 0, 1)
 	calls := 0
 	runner := &jobRunner{db: pool, redis: client, execute: func(context.Context, Job) error { calls++; return errors.New("endpoint unavailable") }}
@@ -185,6 +191,8 @@ func TestRetryAndFailurePublishDurableEvents(t *testing.T) {
 
 func TestFailedOutcomeTransactionIsNotAcknowledged(t *testing.T) {
 	pool, client := integrationDB(t), integrationRedis(t)
+	before := jobMetricSnapshot(t, "noop")
+	defer func() { assertJobMetricDelta(t, "noop", before, jobMetricCounts{}) }()
 	id := seedJob(t, pool, "pending", 0, 1)
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx, "ALTER TABLE job_outbox ADD CONSTRAINT reject_events CHECK (attempt < 0)"); err != nil {
@@ -207,6 +215,8 @@ func TestFailedOutcomeTransactionIsNotAcknowledged(t *testing.T) {
 
 func TestStaleExecutionOwnerCannotFinish(t *testing.T) {
 	pool := integrationDB(t)
+	before := jobMetricSnapshot(t, "noop")
+	defer func() { assertJobMetricDelta(t, "noop", before, jobMetricCounts{}) }()
 	id := seedJob(t, pool, "pending", 0, 1)
 	runner := &jobRunner{db: pool}
 	ctx := context.Background()

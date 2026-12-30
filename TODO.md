@@ -78,8 +78,9 @@ Design: [durable notifications](docs/WEBHOOK-DELIVERY.md).
 Guide: [support logging](docs/SUPPORT-LOGGING.md).
 
 - [x] Add structured lifecycle logging and publication/recovery/lease metrics
-- [ ] Separate failed attempts, scheduled retries and terminal job outcomes in metrics
-- [ ] Measure active/available slots, execution duration, ready backlog/overdue age and callback backlog separately from intentionally scheduled waits
+- [x] Separate committed attempt outcomes, scheduled retries and terminal job outcomes, including recovery, cancellation and circuit-wait expiry
+- [x] Measure returned executor-call duration separately from database/queue operations; correct Grafana rate units, replica aggregation and dashboard sample/unavailable labels
+- [ ] Measure active/available slots, ready backlog/overdue age and callback backlog separately from intentionally scheduled waits
 - [ ] Add bounded destination/circuit metrics, alerting, centralized log retention and request/trace propagation
 - [ ] Define submission quotas, per-application concurrency/fairness and workload classes
 - [ ] Define workload and latency/recovery objectives; benchmark fixed-rate traffic, bursts, slow receivers and destination outages

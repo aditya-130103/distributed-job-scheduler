@@ -83,6 +83,7 @@ func TestJobCircuitDefersWithoutAttemptThenRecovers(t *testing.T) {
 }
 func TestCircuitDeferralRollbackAndMaximumWait(t *testing.T) {
 	p := integrationDB(t)
+	before := jobMetricSnapshot(t, "http_call")
 	ctx := context.Background()
 	url := "http://receiver.invalid/task"
 	origin := circuitbreaker.Origin(url)
@@ -107,6 +108,7 @@ func TestCircuitDeferralRollbackAndMaximumWait(t *testing.T) {
 	if _, e := r.claimJob(ctx, id, 0); e != nil {
 		t.Fatal(e)
 	}
+	assertJobMetricDelta(t, "http_call", before, jobMetricCounts{})
 	if _, e := p.Exec(ctx, `UPDATE jobs SET next_attempt_at=clock_timestamp(),circuit_wait_started_at=clock_timestamp()-interval '2 hours' WHERE id=$1`, id); e != nil {
 		t.Fatal(e)
 	}
@@ -120,6 +122,7 @@ func TestCircuitDeferralRollbackAndMaximumWait(t *testing.T) {
  AND EXISTS(SELECT 1 FROM job_outbox WHERE job_id=$1 AND topic='jobs:dlq') FROM jobs WHERE id=$1`, id).Scan(&expired); e != nil || !expired {
 		t.Fatalf("expiration incomplete %v", e)
 	}
+	assertJobMetricDelta(t, "http_call", before, jobMetricCounts{failed: 1})
 }
 func TestCircuitOutcomeRollbackDoesNotOpen(t *testing.T) {
 	p := integrationDB(t)

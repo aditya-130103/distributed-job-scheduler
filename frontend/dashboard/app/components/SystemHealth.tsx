@@ -47,7 +47,7 @@ export default function SystemHealth({ jobs }: { jobs: Job[] }) {
         label="Success Rate"
         value={finished > 0 ? `${successRate}%` : "—"}
         sub={`${completed} of ${finished} finished jobs`}
-        accent={successRate >= 80 ? "text-[#10B981]" : successRate >= 50 ? "text-[#F59E0B]" : "text-[#EF4444]"}
+        accent={finished === 0 ? "text-[#111827]" : successRate >= 80 ? "text-[#10B981]" : successRate >= 50 ? "text-[#F59E0B]" : "text-[#EF4444]"}
       />
       <Metric
         label="Failed Jobs"
@@ -58,13 +58,12 @@ export default function SystemHealth({ jobs }: { jobs: Job[] }) {
       <Metric
         label="Avg Turnaround"
         value={finished > 0 ? `${avgTurnaround}s` : "—"}
-        sub="submission to finish, including queue time"
+        sub="finished jobs in this sample; includes waiting"
       />
       <Metric
-        label="Queue Length"
+        label="Pending in Sample"
         value={pending}
-        sub="pending jobs"
-        accent={pending > 20 ? "text-[#F59E0B]" : "text-[#111827]"}
+        sub="includes scheduled waits"
       />
     </div>
   );

@@ -49,6 +49,7 @@ func (runner *jobRunner) claimJob(ctx context.Context, id string, attempt int) (
 		}
 		slog.Warn("job.circuit_wait_expired", "job_id", id, "attempt", attempt)
 		circuitEvents.WithLabelValues("expired").Inc()
+		jobOutcomes.WithLabelValues(metricJobType(job.Type), "failed").Inc()
 		return nil, nil
 	}
 	origin := ""
@@ -197,6 +198,17 @@ func (runner *jobRunner) finishJob(ctx context.Context, job Job, execErr error) 
 
 	if err := tx.Commit(ctx); err != nil {
 		return err
+	}
+	// Derive metrics from the committed transition, not from delivery count.
+	kind, outcome := metricJobType(job.Type), "completed"
+	if execErr != nil {
+		outcome = "failed"
+	}
+	jobAttemptOutcomes.WithLabelValues(kind, outcome).Inc()
+	if status == "pending" {
+		jobRetriesScheduled.WithLabelValues(kind).Inc()
+	} else {
+		jobOutcomes.WithLabelValues(kind, status).Inc()
 	}
 	circuitbreaker.Log(job.Circuit, observation)
 	if observation != "" {

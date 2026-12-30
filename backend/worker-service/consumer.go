@@ -85,17 +85,18 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 		}
 		ownedCtx, stopGuard := runner.guardLease(ctx, *job)
 		defer stopGuard()
-		started := time.Now()
 		logger = logger.With("job_type", job.Type, "execution_token", job.ExecutionToken)
 		logger.Info("job.started", "timeout_seconds", job.TimeoutSeconds, "max_retries", job.MaxRetries,
 			"job_age_ms", time.Since(job.CreatedAt).Milliseconds())
 		taskCtx, stopTask := context.WithDeadline(ownedCtx, job.TaskUntil)
+		started := time.Now()
 		execErr := runner.execute(taskCtx, *job)
+		duration := time.Since(started)
+		jobExecutionDuration.WithLabelValues(metricJobType(job.Type)).Observe(duration.Seconds())
 		stopTask()
 		if ownedCtx.Err() != nil {
 			return context.Cause(ownedCtx)
 		}
-		duration := time.Since(started)
 		if executionpolicy.IsViolation(execErr) {
 			logger.Warn("job.execution_blocked", "reason", executionpolicy.Reason(execErr))
 		}
@@ -112,14 +113,11 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 				"execution_succeeded", execErr == nil, "recovery", "execution_lease_expiry")
 			return err
 		} // Do not acknowledge an uncommitted outcome.
-		jobDurationSeconds.WithLabelValues(job.Type).Observe(time.Since(started).Seconds())
 		if execErr != nil {
-			jobsFailedTotal.WithLabelValues(job.Type).Inc()
 			if job.RetryCount >= job.MaxRetries || !classifyFailure(execErr).retryable {
 				logger.Warn("job.failed", "status", "failed", "duration_ms", duration.Milliseconds(), "dlq_outbox_committed", true)
 			}
 		} else {
-			jobsProcessedTotal.WithLabelValues(job.Type).Inc()
 			logger.Info("job.completed", "status", "completed", "duration_ms", duration.Milliseconds())
 		}
 	} else {

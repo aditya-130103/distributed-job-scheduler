@@ -252,9 +252,10 @@ Result: `35`. More readable for dashboards showing counts.
 
 **`histogram_quantile(φ, rate(histogram_bucket[window]))`** — calculate percentile latency:
 ```
-histogram_quantile(0.99, rate(job_duration_seconds_bucket[5m]))   → p99 job duration
-histogram_quantile(0.50, rate(job_duration_seconds_bucket[5m]))   → p50 (median)
+histogram_quantile(0.99, sum by (le, job_type) (rate(job_execution_duration_seconds_bucket[5m])))
+histogram_quantile(0.50, sum by (le, job_type) (rate(job_execution_duration_seconds_bucket[5m])))
 ```
+Aggregate bucket rates across replicas before calculating percentiles. This measures returned executor calls and excludes persistence and queue waiting; see [metric contracts](LIFECYCLE-METRICS.md).
 
 **Label filtering:**
 ```
@@ -346,11 +347,16 @@ No manual import, no UI clicks — the dashboard is part of your codebase and lo
 
 | Panel | PromQL | Type | What it shows |
 |---|---|---|---|
-| Jobs Submitted / min | `rate(jobs_submitted_total[1m])` | timeseries | Throughput by job type |
-| Jobs Processed / min | `rate(jobs_processed_total[1m])` | timeseries | Worker throughput by job type |
-| Job Failure Rate / min | `rate(jobs_failed_total[1m])` | timeseries | Failure rate by job type |
-| Job Duration p99 | `histogram_quantile(0.99, rate(job_duration_seconds_bucket[5m]))` | timeseries | p99 and p50 execution latency |
-| Worker Replicas | `kube_deployment_status_replicas{deployment="worker-service"}` | stat | Current replica count with green/yellow/red thresholds |
-| API Request Duration p99 | `histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m]))` | timeseries | Per-route API latency |
-| Webhooks Sent / min | `rate(webhooks_sent_total[1m])` | stat | Notifier throughput |
-| Webhooks Failed / min | `rate(webhooks_failed_total[1m])` | stat | Notifier failure rate |
+| Jobs Submitted / second | `sum by (job_type) (rate(jobs_submitted_total[5m]))` | timeseries | Accepted submissions |
+| Jobs Completed / second | `sum by (job_type) (rate(job_outcomes_total{status="completed"}[5m]))` | timeseries | Terminal successful outcomes |
+| Terminal Job Failures / second | `sum by (job_type) (rate(job_outcomes_total{status="failed"}[5m]))` | timeseries | Terminal failures, including recovery and circuit expiry |
+| Attempt Outcomes / second | `sum by (job_type, outcome) (rate(job_attempt_outcomes_total[5m]))` | timeseries | Completed, failed and interrupted attempts |
+| Execution Retries Scheduled / second | `sum by (job_type) (rate(job_retries_scheduled_total[5m]))` | timeseries | Committed execution retries |
+| Jobs Cancelled / second | `sum by (job_type) (rate(job_outcomes_total{status="cancelled"}[5m]))` | timeseries | Committed pending-job cancellations |
+| Execution Duration p50 / p99 | Histogram queries above | timeseries | Executor timing across replicas |
+| Worker Replicas | Sum `kube_deployment_status_replicas` and `kube_deployment_status_replicas_available` for `worker-service` | stat | Total and available replicas; no arbitrary count-based health colors |
+| API Request Duration p99 | `histogram_quantile(0.99, sum by (le, method, path) (rate(http_request_duration_seconds_bucket[5m])))` | timeseries | Per-route latency across replicas and response statuses |
+| Callbacks Delivered / second | `sum(rate(webhooks_sent_total[5m]))` | stat | Delivered notifications |
+| Callbacks Exhausted / second | `sum(rate(webhooks_failed_total[5m]))` | stat | Exhausted notifications, not individual send errors |
+
+The actual dashboard also filters by the selected namespace. Scrape API, worker and notifier services: terminal outcomes can be recorded outside workers. Prometheus counters are operational observations; use PostgreSQL for exact historical counts. The checked-in JSON and provisioned ConfigMap contain the same dashboard.

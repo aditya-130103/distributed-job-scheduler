@@ -300,17 +300,19 @@ func cancelJobHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	// Competes atomically with the worker's pending -> running claim.
-	tag, err := db.Exec(ctx, `UPDATE jobs j SET status='cancelled', next_attempt_at=NULL, deferred_reason=NULL, updated_at=now()
-        WHERE j.id=$1 AND status='pending' AND `+scopeSQL("j", 2), append([]any{id}, scope.args()...)...)
+	var kind string
+	err = db.QueryRow(ctx, `UPDATE jobs j SET status='cancelled', next_attempt_at=NULL, deferred_reason=NULL, updated_at=now()
+        WHERE j.id=$1 AND status='pending' AND `+scopeSQL("j", 2)+` RETURNING type`, append([]any{id}, scope.args()...)...).Scan(&kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeMutationConflict(ctx, w, scope, id, "only pending jobs can be cancelled")
+		return
+	}
 	if err != nil {
 		requestLogger(r, scope).Error("job.cancel_failed", "job_id", id, "error", logError(err))
 		writeError(w, "failed to cancel job", http.StatusInternalServerError)
 		return
 	}
-	if tag.RowsAffected() == 0 {
-		writeMutationConflict(ctx, w, scope, id, "only pending jobs can be cancelled")
-		return
-	}
+	jobOutcomes.WithLabelValues(metricJobType(kind), "cancelled").Inc()
 	requestLogger(r, scope).Info("job.cancelled", "job_id", id, "status", "cancelled")
 	writeJSON(w, http.StatusOK, map[string]any{"message": "job cancelled successfully"})
 }

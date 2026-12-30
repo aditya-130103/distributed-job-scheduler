@@ -4,146 +4,391 @@
   "timezone": "browser",
   "schemaVersion": 38,
   "refresh": "15s",
-  "time": { "from": "now-15m", "to": "now" },
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
   "panels": [
     {
       "id": 1,
-      "title": "Jobs Submitted / min",
+      "title": "Jobs Submitted / second",
       "type": "timeseries",
-      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
-          "expr": "rate(jobs_submitted_total[1m])",
+          "expr": "sum by (job_type) (rate(jobs_submitted_total{namespace=~\"$namespace\"}[5m]))",
           "legendFormat": "{{job_type}}",
-          "datasource": { "type": "prometheus" }
+          "datasource": {
+            "type": "prometheus"
+          }
         }
       ],
       "fieldConfig": {
-        "defaults": { "unit": "reqps", "color": { "mode": "palette-classic" } }
-      }
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          }
+        }
+      },
+      "description": "Rates are observed transitions per second, averaged over five minutes. Counters can miss events during process crashes; use PostgreSQL for exact reconciliation."
     },
     {
       "id": 2,
-      "title": "Jobs Processed / min",
+      "title": "Jobs Completed / second",
       "type": "timeseries",
-      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
-          "expr": "rate(jobs_processed_total[1m])",
+          "expr": "sum by (job_type) (rate(job_outcomes_total{namespace=~\"$namespace\",status=\"completed\"}[5m]))",
           "legendFormat": "{{job_type}}",
-          "datasource": { "type": "prometheus" }
+          "datasource": {
+            "type": "prometheus"
+          }
         }
       ],
       "fieldConfig": {
-        "defaults": { "unit": "reqps", "color": { "mode": "palette-classic" } }
-      }
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          }
+        }
+      },
+      "description": "Rates are observed transitions per second, averaged over five minutes. Counters can miss events during process crashes; use PostgreSQL for exact reconciliation."
     },
     {
       "id": 3,
-      "title": "Job Failure Rate / min",
+      "title": "Terminal Job Failures / second",
       "type": "timeseries",
-      "gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
-          "expr": "rate(jobs_failed_total[1m])",
+          "expr": "sum by (job_type) (rate(job_outcomes_total{namespace=~\"$namespace\",status=\"failed\"}[5m]))",
           "legendFormat": "{{job_type}}",
-          "datasource": { "type": "prometheus" }
+          "datasource": {
+            "type": "prometheus"
+          }
         }
       ],
       "fieldConfig": {
-        "defaults": { "unit": "reqps", "color": { "mode": "fixed", "fixedColor": "red" } }
-      }
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        }
+      },
+      "description": "Rates are observed transitions per second, averaged over five minutes. Counters can miss events during process crashes; use PostgreSQL for exact reconciliation."
     },
     {
       "id": 4,
-      "title": "Job Duration p99 (seconds)",
+      "title": "Execution Duration p50 / p99",
       "type": "timeseries",
-      "gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, rate(job_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.99, sum by (le, job_type) (rate(job_execution_duration_seconds_bucket{namespace=~\"$namespace\"}[5m])))",
           "legendFormat": "p99 {{job_type}}",
-          "datasource": { "type": "prometheus" }
+          "datasource": {
+            "type": "prometheus"
+          }
         },
         {
-          "expr": "histogram_quantile(0.50, rate(job_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.5, sum by (le, job_type) (rate(job_execution_duration_seconds_bucket{namespace=~\"$namespace\"}[5m])))",
           "legendFormat": "p50 {{job_type}}",
-          "datasource": { "type": "prometheus" }
+          "datasource": {
+            "type": "prometheus"
+          }
         }
       ],
       "fieldConfig": {
-        "defaults": { "unit": "s", "color": { "mode": "palette-classic" } }
-      }
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          }
+        }
+      },
+      "description": "Time inside returned executor calls, including errors. Excludes queue waits, claims, outcome persistence and acknowledgements. An abruptly terminated process may not report a sample."
     },
     {
       "id": 5,
       "title": "Worker Replicas",
       "type": "stat",
-      "gridPos": { "x": 0, "y": 16, "w": 6, "h": 4 },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 6,
+        "h": 4
+      },
       "targets": [
         {
-          "expr": "kube_deployment_status_replicas{deployment=\"worker-service\"}",
-          "legendFormat": "replicas",
-          "datasource": { "type": "prometheus" }
+          "expr": "sum(kube_deployment_status_replicas{namespace=~\"$namespace\",deployment=\"worker-service\"})",
+          "legendFormat": "total",
+          "datasource": {
+            "type": "prometheus"
+          }
+        },
+        {
+          "expr": "sum(kube_deployment_status_replicas_available{namespace=~\"$namespace\",deployment=\"worker-service\"})",
+          "legendFormat": "available",
+          "datasource": {
+            "type": "prometheus"
+          }
         }
       ],
       "fieldConfig": {
-        "defaults": { "unit": "short", "color": { "mode": "thresholds" },
-          "thresholds": { "steps": [
-            { "value": 0, "color": "green" },
-            { "value": 4, "color": "yellow" },
-            { "value": 5, "color": "red" }
-          ]}
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        }
+      },
+      "description": "Deployment inventory in the selected namespace. Replica count alone is not a health assessment.",
+      "options": {
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
         }
       }
     },
     {
       "id": 6,
-      "title": "API HTTP Request Duration p99 (seconds)",
+      "title": "API Request Duration p99",
       "type": "timeseries",
-      "gridPos": { "x": 6, "y": 16, "w": 12, "h": 4 },
+      "gridPos": {
+        "x": 6,
+        "y": 16,
+        "w": 12,
+        "h": 4
+      },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, rate(http_request_duration_seconds_bucket[5m]))",
+          "expr": "histogram_quantile(0.99, sum by (le, method, path) (rate(http_request_duration_seconds_bucket{namespace=~\"$namespace\"}[5m])))",
           "legendFormat": "{{method}} {{path}}",
-          "datasource": { "type": "prometheus" }
+          "datasource": {
+            "type": "prometheus"
+          }
         }
       ],
       "fieldConfig": {
-        "defaults": { "unit": "s", "color": { "mode": "palette-classic" } }
-      }
+        "defaults": {
+          "unit": "s",
+          "color": {
+            "mode": "palette-classic"
+          }
+        }
+      },
+      "description": "Histogram buckets are aggregated across replicas and response statuses before calculating each route percentile."
     },
     {
       "id": 7,
-      "title": "Webhooks Sent / min",
+      "title": "Callbacks Delivered / second",
       "type": "stat",
-      "gridPos": { "x": 18, "y": 16, "w": 3, "h": 4 },
+      "gridPos": {
+        "x": 18,
+        "y": 16,
+        "w": 3,
+        "h": 4
+      },
       "targets": [
         {
-          "expr": "rate(webhooks_sent_total[1m])",
-          "legendFormat": "sent",
-          "datasource": { "type": "prometheus" }
+          "expr": "sum(rate(webhooks_sent_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "delivered",
+          "datasource": {
+            "type": "prometheus"
+          }
         }
       ],
       "fieldConfig": {
-        "defaults": { "unit": "reqps", "color": { "mode": "fixed", "fixedColor": "green" } }
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        }
+      },
+      "description": "Rates are observed transitions per second, averaged over five minutes. Counters can miss events during process crashes; use PostgreSQL for exact reconciliation.",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
       }
     },
     {
       "id": 8,
-      "title": "Webhooks Failed / min",
+      "title": "Callbacks Exhausted / second",
       "type": "stat",
-      "gridPos": { "x": 21, "y": 16, "w": 3, "h": 4 },
+      "gridPos": {
+        "x": 21,
+        "y": 16,
+        "w": 3,
+        "h": 4
+      },
       "targets": [
         {
-          "expr": "rate(webhooks_failed_total[1m])",
-          "legendFormat": "failed",
-          "datasource": { "type": "prometheus" }
+          "expr": "sum(rate(webhooks_failed_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "exhausted",
+          "datasource": {
+            "type": "prometheus"
+          }
         }
       ],
       "fieldConfig": {
-        "defaults": { "unit": "reqps", "color": { "mode": "fixed", "fixedColor": "red" } }
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        }
+      },
+      "description": "Rates are observed transitions per second, averaged over five minutes. Counters can miss events during process crashes; use PostgreSQL for exact reconciliation.",
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      }
+    },
+    {
+      "id": 9,
+      "title": "Attempt Outcomes / second",
+      "description": "Observed committed transitions. Interrupted attempts have an unknown external result; circuit deferrals do not count as attempts or execution retries.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (job_type, outcome) (rate(job_attempt_outcomes_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "{{job_type}} \u00b7 {{outcome}}",
+          "datasource": {
+            "type": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "title": "Execution Retries Scheduled / second",
+      "description": "Observed committed transitions. Interrupted attempts have an unknown external result; circuit deferrals do not count as attempts or execution retries.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (job_type) (rate(job_retries_scheduled_total{namespace=~\"$namespace\"}[5m]))",
+          "legendFormat": "{{job_type}}",
+          "datasource": {
+            "type": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          }
+        }
+      }
+    },
+    {
+      "id": 11,
+      "title": "Jobs Cancelled / second",
+      "description": "Observed committed transitions. Interrupted attempts have an unknown external result; circuit deferrals do not count as attempts or execution retries.",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "expr": "sum by (job_type) (rate(job_outcomes_total{namespace=~\"$namespace\",status=\"cancelled\"}[5m]))",
+          "legendFormat": "{{job_type}}",
+          "datasource": {
+            "type": "prometheus"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "color": {
+            "mode": "palette-classic"
+          }
+        }
       }
     }
-  ]
+  ],
+  "description": "Observed lifecycle transitions across API, worker and notifier replicas. PostgreSQL remains authoritative for exact job history.",
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus"
+        },
+        "query": "label_values(kube_deployment_status_replicas{deployment=\"worker-service\"}, namespace)",
+        "refresh": 1,
+        "multi": false,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  }
 }

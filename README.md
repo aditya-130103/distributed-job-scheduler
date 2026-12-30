@@ -84,6 +84,7 @@ The original make up / make frontend developer setup remains available for separ
 | [Durable notifications](docs/WEBHOOK-DELIVERY.md) | Completion/failure callbacks, persisted retries, notifier crash recovery, inspection and replay |
 | [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Implemented ownership, OIDC login, application keys, scoped dashboard, and staged rollout; [operations guide](docs/TEAM-ACCESS.md) |
 | [Destination circuit breakers](docs/CIRCUIT-BREAKERS.md) | Shared job/callback circuits, durable deferral, fenced probes and rollout |
+| [Lifecycle metrics](docs/LIFECYCLE-METRICS.md) | Attempt versus terminal outcomes, execution timing and dashboard meaning |
 | [Durable job retries](docs/JOB-RETRIES.md) | Failure classification, backoff/jitter, due-time guards, attempt history and coordinated rollout |
 | [Submission idempotency](docs/SUBMISSION-IDEMPOTENCY.md) | Application-scoped keys, concurrent submissions, replay/conflict rules, migration and client usage |
 | [Execution policy](docs/EXECUTION-POLICY.md) | Default shell denial, approved HTTP/callback destinations, checked DNS/IP connections, configuration and failure behavior |
@@ -491,14 +492,16 @@ Each Go service exposes metrics internally: API on 9090, worker/notifier on 9091
 | `execution_lease_renewals_total` | worker-service | Confirmed execution lease renewals |
 | `execution_lease_renewal_failures_total` | worker-service | Failed or uncertain renewals |
 | `execution_lease_losses_total` | worker-service | Local executions cancelled after ownership loss/uncertainty |
-| `jobs_processed_total` | worker-service | Counter by job type |
-| `jobs_failed_total` | worker-service | Counter by job type |
-| `job_duration_seconds` | worker-service | Histogram by job type |
+| `job_attempt_outcomes_total` | worker-service / api-service | Committed completed, failed or interrupted attempts by job type |
+| `job_retries_scheduled_total` | worker-service / api-service | Committed execution retries by job type |
+| `job_outcomes_total` | worker-service / api-service | Committed terminal completed, failed or cancelled jobs by type |
+| `job_execution_duration_seconds` | worker-service | Returned executor-call duration, excluding database and queue operations |
 | `http_request_duration_seconds` | api-service | Histogram by method/path/status |
 
 ServiceMonitor resources in `k8s/prometheus/` configure scraping. The `release: prometheus` label on each ServiceMonitor matches the default kube-prometheus-stack selector.
 
 Outbox backlog gauges report the same database state from every API replica; aggregate them with `max` rather than `sum`.
+Their count and age include intentionally scheduled waits, so they do not measure ready-work delay. Lifecycle counters are best-effort observations after confirmed commit; PostgreSQL remains authoritative for exact reconciliation. See [metric contracts and rollout](docs/LIFECYCLE-METRICS.md).
 
 ### Grafana dashboard
 
@@ -507,14 +510,15 @@ A pre-built dashboard is provisioned automatically via the ConfigMap in `k8s/con
 Useful queries to try in Prometheus:
 
 ```
-# Jobs submitted per type
-rate(jobs_submitted_total[5m])
+# Jobs submitted per second, summed across replicas
+sum by (job_type) (rate(jobs_submitted_total[5m]))
 
-# Job failure rate
-rate(jobs_failed_total[5m]) / rate(jobs_submitted_total[5m])
+# Failure share of observed completed/failed outcomes (not a submission cohort)
+sum by (job_type) (rate(job_outcomes_total{status="failed"}[5m]))
+  / sum by (job_type) (rate(job_outcomes_total{status=~"completed|failed"}[5m]))
 
-# 95th percentile API latency
-histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m]))
+# 95th percentile API latency per route across replicas and response statuses
+histogram_quantile(0.95, sum by (le, method, path) (rate(http_request_duration_seconds_bucket[5m])))
 ```
 
 ---

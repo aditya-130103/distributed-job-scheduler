@@ -103,7 +103,7 @@ func (r *executionReaper) recoverOnce(ctx context.Context) (int, error) {
 			FROM recovered WHERE status='failed' AND COALESCE(callback_url,'')<>''
 			RETURNING id
 		)
-		SELECT r.id::text,r.status,r.retry_count,r.expired_token::text,r.expired_worker,e.id::text,r.next_attempt_at
+		SELECT r.id::text,r.status,r.retry_count,r.expired_token::text,r.expired_worker,e.id::text,r.next_attempt_at,r.type
 		FROM recovered r JOIN events e ON e.job_id=r.id JOIN history h ON h.job_id=r.id`, r.settings().Batch)
 	if err != nil {
 		return 0, err
@@ -114,11 +114,12 @@ func (r *executionReaper) recoverOnce(ctx context.Context) (int, error) {
 		id, status, token, worker, event string
 		attempt                          int
 		nextAttemptAt                    *time.Time
+		kind                             string
 	}
 	var recovered []result
 	for rows.Next() {
 		var x result
-		if err := rows.Scan(&x.id, &x.status, &x.attempt, &x.token, &x.worker, &x.event, &x.nextAttemptAt); err != nil {
+		if err := rows.Scan(&x.id, &x.status, &x.attempt, &x.token, &x.worker, &x.event, &x.nextAttemptAt, &x.kind); err != nil {
 			return 0, err
 		}
 		recovered = append(recovered, x)
@@ -128,6 +129,13 @@ func (r *executionReaper) recoverOnce(ctx context.Context) (int, error) {
 	}
 	for _, x := range recovered {
 		executionRecoveries.WithLabelValues(x.status).Inc()
+		kind := metricJobType(x.kind)
+		jobAttemptOutcomes.WithLabelValues(kind, "interrupted").Inc()
+		if x.status == "pending" {
+			jobRetriesScheduled.WithLabelValues(kind).Inc()
+		} else {
+			jobOutcomes.WithLabelValues(kind, x.status).Inc()
+		}
 		slog.Warn("execution.recovered", "job_id", x.id, "status", x.status, "attempt", x.attempt,
 			"expired_execution_token", x.token, "expired_worker_id", x.worker, "event_id", x.event, "reason", "execution_lease_expired", "next_attempt_at", x.nextAttemptAt, "outbox_committed", true)
 	}

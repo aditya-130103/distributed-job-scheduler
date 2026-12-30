@@ -35,11 +35,41 @@ var outboxOldestAge = prometheus.NewGauge(prometheus.GaugeOpts{
 })
 
 func initMetrics() {
+	for _, kind := range []string{"noop", "http_call", "shell", "other"} {
+		for _, outcome := range []string{"completed", "failed", "interrupted"} {
+			jobAttemptOutcomes.WithLabelValues(kind, outcome)
+		}
+		for _, status := range []string{"completed", "failed", "cancelled"} {
+			jobOutcomes.WithLabelValues(kind, status)
+		}
+		jobRetriesScheduled.WithLabelValues(kind)
+	}
+	prometheus.MustRegister(jobAttemptOutcomes, jobRetriesScheduled, jobOutcomes)
 	prometheus.MustRegister(executionRecoveries)
 	prometheus.MustRegister(jobsSubmittedTotal)
 	prometheus.MustRegister(httpRequestDuration)
 	prometheus.MustRegister(outboxPublishedTotal, outboxPublishFailuresTotal, outboxPending, outboxOldestAge)
 	prometheus.MustRegister(recoveryInspections, recoveryRepairs)
+}
+
+// Same metric contract as the worker; sum rates across both services.
+var jobAttemptOutcomes = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "job_attempt_outcomes_total", Help: "Observed committed attempt outcomes; interrupted means execution lease expiry.",
+}, []string{"job_type", "outcome"})
+var jobRetriesScheduled = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "job_retries_scheduled_total", Help: "Observed committed execution retries with a durable outbox obligation.",
+}, []string{"job_type"})
+var jobOutcomes = prometheus.NewCounterVec(prometheus.CounterOpts{
+	Name: "job_outcomes_total", Help: "Observed committed terminal job outcomes.",
+}, []string{"job_type", "status"})
+
+func metricJobType(kind string) string {
+	switch kind {
+	case "noop", "http_call", "shell":
+		return kind
+	default:
+		return "other"
+	}
 }
 
 var executionRecoveries = prometheus.NewCounterVec(prometheus.CounterOpts{
