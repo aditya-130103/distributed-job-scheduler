@@ -14,8 +14,25 @@ export interface Job {
   timeout_seconds: number;
   callback_url: string;
   error_message: string | null;
+  next_attempt_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface JobAttempt {
+  attempt: number;
+  worker_id: string;
+  status: "running" | "completed" | "retry" | "failed";
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  http_status: number | null;
+  retryable: boolean | null;
+  next_attempt_at: string | null;
+}
+export interface JobAttempts {
+  attempts: JobAttempt[];
+  has_more: boolean;
 }
 
 export interface CreateJobRequest {

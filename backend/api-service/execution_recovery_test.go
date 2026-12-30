@@ -45,6 +45,15 @@ func TestExecutionRecoveryPersistsRetryDuringRedisOutage(t *testing.T) {
 	closed := redis.NewClient(&redis.Options{Addr: client.Options().Addr})
 	_ = closed.Close()
 	dispatcher := &outboxDispatcher{db: pool, redis: closed}
+	if n, err := dispatcher.dispatchOnce(ctx); n != 0 || err != nil {
+		t.Fatalf("retry published before due: %d %v", n, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE jobs SET next_attempt_at=clock_timestamp() WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE job_outbox SET available_at=clock_timestamp() WHERE job_id=$1", id); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := dispatcher.dispatchOnce(ctx); n != 1 || err == nil {
 		t.Fatalf("Redis outage: %d %v", n, err)
 	}

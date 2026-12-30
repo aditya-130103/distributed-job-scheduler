@@ -300,7 +300,7 @@ func cancelJobHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	// Competes atomically with the worker's pending -> running claim.
-	tag, err := db.Exec(ctx, `UPDATE jobs j SET status='cancelled', updated_at=now()
+	tag, err := db.Exec(ctx, `UPDATE jobs j SET status='cancelled', next_attempt_at=NULL, updated_at=now()
         WHERE j.id=$1 AND status='pending' AND `+scopeSQL("j", 2), append([]any{id}, scope.args()...)...)
 	if err != nil {
 		requestLogger(r, scope).Error("job.cancel_failed", "job_id", id, "error", logError(err))

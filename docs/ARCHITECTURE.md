@@ -234,11 +234,11 @@ This provides at-least-once publication and conditional execution ownership, not
 
 The following are not solved by this milestone:
 
-- Legacy running rows without lease metadata: require manual investigation. General PEL cleanup and durable attempt history remain separate from execution recovery.
+- Legacy running rows without lease metadata: require manual investigation. General PEL cleanup remains separate. New execution attempts and recovery outcomes are persisted by the [retry/history design](JOB-RETRIES.md).
 - Redis reconciliation covers current pending executions, not historical terminal/DLQ records. New notifications have independent PostgreSQL recovery; historical callbacks without delivery records are not automatically imported.
 - A database crash without durable storage/backups: an outbox cannot replace persistent volumes and restore testing.
 - [Reliable webhook delivery](WEBHOOK-DELIVERY.md) persists completed/failed notification obligations, attempts, retry times, and fenced claims. Signing and historical callback import remain separate work. The shared [execution policy](EXECUTION-POLICY.md) enforces operator-approved callback destinations.
-- Team/application authentication, scoped pagination and outbound execution restrictions are implemented. Workload/network isolation and delayed job retries/cron remain planned. Lag-based autoscaling is configured but still needs live validation.
+- Team/application authentication, scoped pagination and outbound execution restrictions are implemented. Durable job retries and attempt history are implemented. Workload/network isolation and cron remain planned. Lag-based autoscaling is configured but still needs live validation.
 
 KEDA now targets unread consumer-group lag with Redis 7's lagCount metric. Pending entries are bounded by worker slots and would understate waiting work. Configuration compatibility is checked, but live scale-up/down still needs testing. Do not run the standalone CPU HPA and KEDA's HPA against the same Deployment simultaneously.
 

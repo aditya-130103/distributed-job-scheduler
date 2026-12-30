@@ -1,4 +1,4 @@
-import { Job, CreateJobRequest, DashboardStats } from "./types";
+import { Job, JobAttempts, CreateJobRequest, DashboardStats } from "./types";
 export interface Scope {
   teamID: string;
   applicationID: string;
@@ -51,6 +51,9 @@ export function jobSummary(scope: Scope, signal?: AbortSignal) {
 }
 export function getJob(id: string, scope: Scope, signal?: AbortSignal) {
   return apiFetch<Job>(scoped(`/jobs/${id}`, scope), { signal });
+}
+export function getJobAttempts(id: string, scope: Scope, signal?: AbortSignal) {
+  return apiFetch<JobAttempts>(scoped(`/jobs/${id}/attempts`, scope), { signal });
 }
 export function createJob(
   req: CreateJobRequest,

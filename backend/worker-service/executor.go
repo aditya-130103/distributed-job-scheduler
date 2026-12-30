@@ -55,10 +55,13 @@ func (e *jobExecutor) execute(ctx context.Context, job Job) error {
 			return executionpolicy.Denied("redirect_not_allowed")
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			return fmt.Errorf("http_call returned status %d", response.StatusCode)
+			return httpFailure(response.StatusCode, response.Header.Get("Retry-After"), time.Now())
 		}
 		_, err = io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
-		return err
+		if err != nil {
+			return executionpolicy.SafeHTTPError(err)
+		}
+		return nil
 	case "shell":
 		var payload struct {
 			Command string `json:"command"`

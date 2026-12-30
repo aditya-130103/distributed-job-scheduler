@@ -83,6 +83,7 @@ The original make up / make frontend developer setup remains available for separ
 | [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
 | [Durable notifications](docs/WEBHOOK-DELIVERY.md) | Completion/failure callbacks, persisted retries, notifier crash recovery, inspection and replay |
 | [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Implemented ownership, OIDC login, application keys, scoped dashboard, and staged rollout; [operations guide](docs/TEAM-ACCESS.md) |
+| [Durable job retries](docs/JOB-RETRIES.md) | Failure classification, backoff/jitter, due-time guards, attempt history and coordinated rollout |
 | [Submission idempotency](docs/SUBMISSION-IDEMPOTENCY.md) | Application-scoped keys, concurrent submissions, replay/conflict rules, migration and client usage |
 | [Execution policy](docs/EXECUTION-POLICY.md) | Default shell denial, approved HTTP/callback destinations, checked DNS/IP connections, configuration and failure behavior |
 | [Platform onboarding](docs/PLATFORM-ONBOARDING.md) | Why administrators create teams, owner permissions, identity lookup, atomic audit and key rotation; [local walkthrough](docs/LOCAL-PLATFORM.md) |
@@ -121,7 +122,7 @@ flowchart LR
 
 The outbox preserves publication obligations for new work, execution retries, and recovered worker leases while PostgreSQL remains intact. External effects are not exactly-once; HTTP receivers must honor the stable Idempotency-Key to deduplicate retries. Callbacks use their own stable event ID for receiver deduplication. Legacy running rows without leases and historical callbacks without delivery records require manual handling. Dispatch, delivery inspection, and execution recovery have separate timing controls.
 
-See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000010 using the [staged ownership procedure](docs/TEAM-ACCESS.md#existing-installation-staged-migration) before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
+See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000011 using the [staged ownership procedure](docs/TEAM-ACCESS.md#existing-installation-staged-migration) before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
 
 ### Services
 
@@ -148,7 +149,7 @@ The default destination list is empty: only no-op jobs without callbacks are ava
 
 **Default values** when omitted or zero on creation: `max_retries=3`, `timeout_seconds=30`. Deadlines are enforced with a maximum of 3600 seconds. `WORKER_CONCURRENCY` defaults to 8 execution slots per worker.
 
-**Retry logic:** a failure with retries remaining commits the next pending attempt and a `jobs` outbox event together. Exhausted failure commits `failed` plus a `jobs:dlq` event. Job retries are immediate; publication failures use backoff. Worker shutdown stops fetching and allows 20 seconds for active work to drain.
+**Retry logic:** retryable failures with budget remaining atomically commit attempt history, a future retry time and a `jobs` outbox event. Backoff with jitter starts at 1–2 seconds and caps its exponential ceiling at 60 seconds; bounded Retry-After values can extend the delay. Permanent failures or exhausted budgets commit `failed`, DLQ history and any terminal callback. Waiting retries occupy no worker slots. See [policy and flow](docs/JOB-RETRIES.md). Worker shutdown stops fetching and allows 20 seconds for active work to drain.
 
 ---
 
@@ -409,6 +410,10 @@ GET /jobs
 ```
 GET /jobs/{id}
 ```
+
+### Inspect execution attempts
+
+`GET /jobs/{id}/attempts` returns the latest 50 execution attempts and `has_more`. Job responses include `next_attempt_at` for pending retries. History uses the same team/application authorization as the job and records only executions observed after migration 000011.
 
 ### Cancel a job
 

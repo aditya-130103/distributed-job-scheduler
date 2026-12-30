@@ -42,7 +42,10 @@ Implemented access boundary: [design](docs/TEAM-ACCESS-DESIGN.md) and [setup/upg
 - [ ] Sign webhooks, add per-destination limits and safe delivery-history retention; scoped replay and platform destination authorization are implemented
 - [x] Add [submission idempotency](docs/SUBMISSION-IDEMPOTENCY.md): application-scoped keys, immutable original fingerprints, database uniqueness, replay/current-state responses and conflicts
 - [x] Forward idempotency headers through the dashboard proxy and retain keys for unchanged form retries; test concurrency, rollback and authorization
-- [ ] Add delayed job retries, explicit zero-retry submission semantics, and attempt history
+- [x] Add [durable job retries](docs/JOB-RETRIES.md): failure classification, backoff/jitter, bounded Retry-After, next due time, atomic attempt history and recovery integration
+- [x] Show retry timing and bounded execution history in the dashboard; test early-delivery guards, cancellation, rollback and scoped history
+- [ ] Define explicit zero-retry creation semantics without breaking existing submission-idempotency contracts; add controlled manual job replay
+- [ ] Evaluate a per-destination circuit breaker after measuring failures across many jobs
 - [ ] Test KEDA scale-up/down under load with bounded execution slots and recovery
 - [ ] Define workload and latency/recovery objectives; benchmark sustained load, bursts, and replica scaling before claiming heavy-load capacity
 - [x] Configure [persistent storage](docs/PERSISTENCE.md): Compose named volumes, PostgreSQL/Redis StatefulSets and retained PVCs, Redis AOF, store startup/readiness checks, and backup/cutover/restore instructions

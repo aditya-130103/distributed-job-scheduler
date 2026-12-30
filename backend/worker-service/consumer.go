@@ -71,6 +71,10 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 	job, err := runner.claimJob(claimCtx, id, attempt)
 	cancel()
 	if err != nil {
+		if err == errAttemptNotDue {
+			logger.Warn("job.claim_deferred", "reason", "attempt_not_due", "acknowledged", false)
+			return err
+		}
 		logger.Error("job.claim_failed", "error", logError(err), "acknowledged", false)
 		return err
 	}
@@ -95,7 +99,8 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 			logger.Warn("job.execution_blocked", "reason", executionpolicy.Reason(execErr))
 		}
 		if execErr != nil {
-			logger.Warn("job.execution_failed", "duration_ms", duration.Milliseconds(), "error", logError(execErr))
+			decision := classifyFailure(execErr)
+			logger.Warn("job.execution_failed", "duration_ms", duration.Milliseconds(), "error", decision.reason, "retryable", decision.retryable, "http_status", decision.httpStatus)
 		}
 		finishCtx, stop := context.WithTimeout(ownedCtx, 5*time.Second)
 		err = runner.finishJob(finishCtx, *job, execErr)
@@ -109,9 +114,7 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 		jobDurationSeconds.WithLabelValues(job.Type).Observe(time.Since(started).Seconds())
 		if execErr != nil {
 			jobsFailedTotal.WithLabelValues(job.Type).Inc()
-			if job.RetryCount < job.MaxRetries && !executionpolicy.IsViolation(execErr) {
-				logger.Info("job.retry_scheduled", "next_attempt", job.RetryCount+1, "status", "pending", "outbox_committed", true)
-			} else {
+			if job.RetryCount >= job.MaxRetries || !classifyFailure(execErr).retryable {
 				logger.Warn("job.failed", "status", "failed", "duration_ms", duration.Milliseconds(), "dlq_outbox_committed", true)
 			}
 		} else {

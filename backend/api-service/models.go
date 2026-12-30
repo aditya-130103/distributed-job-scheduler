@@ -20,6 +20,7 @@ type Job struct {
 	TimeoutSeconds  int             `json:"timeout_seconds"`
 	CallbackURL     string          `json:"callback_url"`
 	ErrorMessage    *string         `json:"error_message"`
+	NextAttemptAt   *time.Time      `json:"next_attempt_at"`
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
 }

@@ -158,6 +158,10 @@ func TestRetryAndFailurePublishDurableEvents(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("old attempt executed again")
 	}
+	// Advance this fixture's durable due time; normal publication waits for it.
+	if _, err := pool.Exec(ctx, "UPDATE jobs SET next_attempt_at=clock_timestamp() WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
 	retry := deliveries(t, client, id, 1, 1)[0]
 	if err := runner.processMessage(ctx, retry); err != nil {
 		t.Fatal(err)

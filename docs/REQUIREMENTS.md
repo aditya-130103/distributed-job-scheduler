@@ -32,7 +32,7 @@ Build a durable background-job service for Go applications: accept work asynchro
 |---|---|
 | API | Submit/list/read/edit/cancel jobs; transactional submission; embedded dispatcher, pending-delivery inspection, and expired-execution recovery |
 | Worker | Read Redis identifiers, claim current PostgreSQL attempt, enforce execution policy, execute approved work, commit outcome before acknowledgement |
-| Retry/DLQ | Immediate job retries published through outbox; exhausted failures create jobs:dlq events |
+| Retry/DLQ | Classified failures, durable backoff/jitter and bounded Retry-After through the outbox; permanent/exhausted failures create DLQ and terminal callbacks |
 | Notifier | Poll due PostgreSQL notifications; bounded HTTP sends, durable backoff, fenced claim recovery, delivery history, and controlled replay |
 | Dashboard | OIDC login, team/application selectors, role-aware submission/cancellation, scoped totals and bounded polling |
 | Deployment | Compose named volumes; single-replica PostgreSQL/Redis StatefulSets with PVCs and Redis AOF; KEDA/CPU-HPA examples, Prometheus metrics, Grafana configuration |
@@ -46,7 +46,7 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 - Keep PostgreSQL as the authoritative job store and Redis Streams as the execution delivery path. The [architecture comparison](ARCHITECTURE.md) records the tradeoffs; a PostgreSQL-only queue remains a benchmark alternative, not the selected next implementation.
 - Benchmark the implemented [delivery-aware reconciliation](REDIS-RECOVERY-DESIGN.md). Old published/pending work is an inspection candidate, not proof of loss. Validate inspection cost, recovery latency, and query plans against realistic backlog.
 - General PEL/history cleanup beyond best-effort abandoned pre-claim cleanup; measure heartbeat/recovery cost and validate Kubernetes worker disruption.
-- Durable delayed job retries with jitter, explicit retryability policy, attempt history, and controlled manual replay. Publication backoff already exists; job retry backoff is a separate feature.
+- Controlled manual job replay, explicit zero-retry creation semantics and measured circuit-breaker requirements. Durable retry classification/backoff/history are implemented; publication and notification backoff remain independent.
 - Callback signing/secret management, per-application destination approvals, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery, stable IDs and platform destination authorization are implemented.
 - Validate Kubernetes PVC reuse after pod replacement; define backup/restore objectives and automate off-host backups and recurring restore drills. Configured volumes do not provide database HA or protection from losing kind nodes.
 - Safe stream/outbox retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
@@ -77,6 +77,10 @@ Migration 000009 adds owner roles, platform administration, key metadata and acc
 ### Execution boundary
 
 Implemented and validated: [execution policy](EXECUTION-POLICY.md) denies shell by default, requires operator-approved HTTP/callback origins, validates DNS/IPs at connection time, and enforces rules at admission and execution. Redirects and environment proxies are disabled. Denied queued jobs fail durably without execution retries; forbidden callbacks exhaust without sending. The dashboard reflects the available types and origins. No migration is required; deploy the same settings across API/worker/notifier. Network isolation and sandboxed custom handlers remain follow-ups.
+
+### Durable execution retries
+
+Migration 000011 adds next_attempt_at and job_attempts. Workers atomically record claims and fenced outcomes; temporary failures schedule the next attempt and its outbox event with the same timestamp. The dispatcher publishes when due and the worker independently guards the due time. Lease recovery shares the PostgreSQL backoff function, records interruption and preserves retries while Redis is unavailable. Permanent failures and exhausted budgets terminate immediately and create any terminal notification. GET /jobs/{id}/attempts exposes the latest 50 authorized records; the dashboard shows history, failure reasons and earliest retry time. See [classification, timing, rollout and tests](JOB-RETRIES.md).
 
 ### Submission idempotency
 

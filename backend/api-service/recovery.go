@@ -72,6 +72,7 @@ func (d *outboxDispatcher) claimInspections(ctx context.Context) ([]deliveryInsp
 			SELECT o.id FROM jobs j JOIN job_outbox o
 			  ON o.job_id=j.id AND o.attempt=j.retry_count AND o.topic='jobs'
 			WHERE j.status='pending' AND j.execution_token IS NULL
+			  AND (j.next_attempt_at IS NULL OR j.next_attempt_at<=now())
 			  AND o.published_at <= now()-($1 * interval '1 millisecond')
 			  AND o.next_check_at <= now()
 			  AND (o.claim_until IS NULL OR o.claim_until <= now())
@@ -228,6 +229,7 @@ func (d *outboxDispatcher) rearmDelivery(ctx context.Context, e deliveryInspecti
 	var id string
 	err = tx.QueryRow(ctx, `SELECT id::text FROM jobs
 		WHERE id=$1 AND status='pending' AND retry_count=$2 AND execution_token IS NULL
+		  AND (next_attempt_at IS NULL OR next_attempt_at<=clock_timestamp())
 		FOR UPDATE`, e.JobID, e.Attempt).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -236,7 +238,7 @@ func (d *outboxDispatcher) rearmDelivery(ctx context.Context, e deliveryInspecti
 		return false, err
 	}
 	tag, err := tx.Exec(ctx, `UPDATE job_outbox
-		SET published_at=NULL, available_at=now(), inspection_token=NULL,
+		SET published_at=NULL, available_at=GREATEST(now(),(SELECT next_attempt_at FROM jobs WHERE id=$2)), inspection_token=NULL,
 		    claim_token=NULL, claim_until=NULL
 		WHERE id=$1 AND job_id=$2 AND attempt=$3 AND topic='jobs'
 		  AND publish_attempts=$4 AND redis_message_id IS NOT DISTINCT FROM $5::text

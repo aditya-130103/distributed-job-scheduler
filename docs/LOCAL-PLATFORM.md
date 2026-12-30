@@ -84,6 +84,10 @@ The default profile permits no-op jobs. Shell is disabled, and HTTP jobs/callbac
 
 Run `dev/platform.sh up` to build the updated migration/API/dashboard images and apply migration 000010 before the new API starts. Existing jobs and identities are preserved. The new migration adds nullable submission hashes and an application/key unique index; it does not guess keys for old jobs. Keep the columns if reverting application binaries, because dropping them removes deduplication history. See [the submission guide](SUBMISSION-IDEMPOTENCY.md) for retry examples and rollout limits.
 
+## Upgrade durable job retries
+
+Migration 000011 requires a coordinated API/worker upgrade. Build the migration, API, worker and dashboard images first. Stop workers to drain active tasks, then stop the API's dispatcher/recovery loops. Run the migration container against the existing database, then start the updated API/workers/dashboard. Keep PostgreSQL, Redis and identity services running. The [retry rollout guide](JOB-RETRIES.md#rollout-and-validation) explains why older workers must not coexist with delayed retries. Make a database backup first; do not remove volumes.
+
 ## Observe and restart
 
 ```sh

@@ -25,6 +25,7 @@ func newAPIMux(auth *authServer) *http.ServeMux {
 		"GET /me": meHandler, "GET /teams": teamsHandler, "GET /teams/{team_id}/applications": applicationsHandler,
 		"POST /jobs": createJobHandler, "GET /jobs": getJobHandler, "GET /jobs/summary": jobSummaryHandler,
 		"GET /jobs/{id}": getJobByIdHandler, "PUT /jobs/{id}": updateJobHandler, "POST /jobs/{id}/cancel": cancelJobHandler,
+		"GET /jobs/{id}/attempts":     getJobAttemptsHandler,
 		"GET /jobs/{id}/notification": getNotificationHandler, "POST /jobs/{id}/notification/replay": replayNotificationHandler,
 	} {
 		mux.HandleFunc(route, auth.protect(handler))

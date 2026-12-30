@@ -7,7 +7,7 @@ const routes: Record<string, RegExp[]> = {
     /^(me|teams|jobs|jobs\/summary|directory|platform\/teams)$/,
     new RegExp(`^teams/${uuid}/(applications|members|audit)$`),
     new RegExp(`^teams/${uuid}/applications/${uuid}/keys$`),
-    new RegExp(`^jobs/${uuid}(/notification)?$`),
+    new RegExp(`^jobs/${uuid}(/(notification|attempts))?$`),
   ],
   POST: [
     /^auth\/logout$/,

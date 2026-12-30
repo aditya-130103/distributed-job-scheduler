@@ -60,9 +60,11 @@ The worker can begin before the publisher's log line arrives in a log collector.
 | job.submission_conflict | The same application/key was reused with changed content; return 409 and preserve the original job |
 | job.rejected | Admission policy refused a create/edit; inspect reason and authorized scope, with no job/outbox mutation |
 | job.execution_blocked | Queued work violates the current policy; inspect reason, then confirm job.failed/outcome commit |
+| job.claim_deferred | Delivery arrived before the durable retry time; no execution/acknowledgement; recovery handles it when due |
+| job.retry_scheduled | Failed attempt, next due time and outbox committed together; inspect reason, HTTP status and retry_delay_ms |
 | job.claim_skipped / delivery.skipped | Current durable state or attempt is ineligible; inspect current_status and current_attempt |
 | job.execution_failed then job.retry_scheduled | The attempt failed, but another execution is durably queued |
-| job.failed | Retries are exhausted or a permanent policy denial occurred; DLQ history and any configured notification obligation committed |
+| job.failed | Retries are exhausted or a permanent HTTP/payload/policy failure occurred; DLQ history and any configured notification obligation committed |
 | job.outcome_commit_failed | Result is uncommitted or uncertain; a remaining running lease can expire and trigger recovery. Check durable state and receiver idempotency before manual replay |
 | delivery.ack_failed | Durable outcome handling succeeded; Redis tracking may still show the entry as pending |
 | callback.outcome_committed | Delivered, scheduled for retry (pending), or exhausted; inspect HTTP status, reason, and retry_delay_ms |
@@ -93,7 +95,7 @@ jq -s --arg id 'JOB_UUID' \
 
 ## Remaining support work
 
-- Persist an attempt/event timeline with actual queued, started, and finished timestamps. Logs can be lost and are not a transactional audit trail. The dashboard currently displays latest state, not full execution history.
+- Add retention and historical pagination for job_attempts. The dashboard now shows the latest 50 durable execution attempts with start/finish and retry timing. A complete publication/event timeline remains separate; old executions are not backfilled.
 - Alert on repeated execution recovery/renewal failures and identify legacy unleased running rows. Use the [worker recovery procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment) to reproduce interrupted execution.
 - Add alerts for old pending notifications and exhausted deliveries; define retention for persisted callback attempts. Signed callbacks and per-destination capacity limits remain pending; destination authorization is implemented.
 - Add centralized collection, retention/rotation, and alerts for old outbox events, stale running claims, unread lag, and pending-entry age. Local demo log files are not rotated.

@@ -4,8 +4,8 @@ import { use, useEffect, useState, useCallback, useTransition, useRef } from "re
 import { useRouter } from "next/navigation";
 import { ArrowLeft, XCircle, Clock, RefreshCw, CheckCircle2, CircleX } from "lucide-react";
 import { useAccess } from "../../components/AccessProvider";
-import { getJob, cancelJob } from "../../lib/api";
-import { Job } from "../../lib/types";
+import { getJob, getJobAttempts, cancelJob } from "../../lib/api";
+import { Job, JobAttempts } from "../../lib/types";
 import Navbar from "../../components/Navbar";
 import StatusBadge from "../../components/StatusBadge";
 
@@ -44,20 +44,32 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [history, setHistory] = useState<JobAttempts>({ attempts: [], has_more: false });
+  const [historyError, setHistoryError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const fetchJob = useCallback(async (signal?: AbortSignal) => {
     try {
-      const data = await getJob(id, scope, signal);
+      const [result, attempts] = await Promise.allSettled([
+        getJob(id, scope, signal), getJobAttempts(id, scope, signal),
+      ]);
       if (signal?.aborted || !alive.current) return;
-      setJob(data);
+      if (result.status === "rejected") throw result.reason;
+      setJob(result.value);
+      if (attempts.status === "fulfilled") {
+        setHistory(attempts.value);
+        setHistoryError(null);
+      } else {
+        setHistory({ attempts: [], has_more: false });
+        setHistoryError("Execution history could not be loaded. Retrying shortly.");
+      }
       setError(null);
     } catch (e) {
       if (signal?.aborted || !alive.current) return;
       setJob(null);
       setError(e instanceof Error ? e.message : "Failed to fetch job");
     } finally {
-      setLoading(false);
+      if (!signal?.aborted && alive.current) setLoading(false);
     }
   }, [id,scope]);
 
@@ -162,6 +174,7 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
             <DetailRow label="Application" value={job.application_name} />
             <DetailRow label="Type"         value={job.type} />
             <DetailRow label="Retries"      value={`${job.retry_count} / ${job.max_retries}`} />
+            {job.next_attempt_at && <DetailRow label="Next retry (earliest)" value={fmt(job.next_attempt_at)} />}
             <DetailRow label="Timeout"      value={`${job.timeout_seconds}s`} />
             <DetailRow label="Turnaround (including queue time)" value={job.status === "completed" || job.status === "failed" ? `${duration}s` : "—"} />
             {job.callback_url && (
@@ -171,10 +184,10 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
             <DetailRow label="Last Updated" value={fmt(job.updated_at)} />
           </div>
 
-          {/* Error — failed jobs only */}
-          {job.status === "failed" && job.error_message && (
+          {/* Keep the reason visible while a retry waits or runs. */}
+          {job.status !== "completed" && job.error_message && (
             <div className="bg-white rounded-2xl border border-red-100 p-5">
-              <h2 className="text-xs font-semibold text-[#EF4444] uppercase tracking-wide mb-3">Error</h2>
+              <h2 className="text-xs font-semibold text-[#EF4444] uppercase tracking-wide mb-3">Last failure</h2>
               <pre className="text-xs font-mono bg-red-50 rounded-xl px-4 py-3 overflow-auto text-red-700 max-h-48 whitespace-pre-wrap break-all">
                 {job.error_message}
               </pre>
@@ -189,26 +202,25 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
             </pre>
           </div>
 
-          {/* Timeline */}
+          {/* Durable execution history */}
           <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
-            <h2 className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide mb-4">Timeline</h2>
-            <ol className="space-y-4">
-              {[
-                { label: "Submitted", time: job.created_at, always: true },
-                { label: job.status === "running" ? "Running" : "Processed", time: job.updated_at, always: false },
-              ].map(({ label, time, always }, i) => {
-                if (!always && job.status === "pending") return null;
-                return (
-                  <li key={i} className="flex items-start gap-3">
-                    <div className="mt-0.5 w-2.5 h-2.5 rounded-full bg-[#6366F1] shrink-0 ring-4 ring-indigo-50" />
-                    <div>
-                      <p className="text-sm font-medium text-[#111827]">{label}</p>
-                      <p className="text-xs text-[#6B7280] mt-0.5">{fmt(time)}</p>
-                    </div>
+            <h2 className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide mb-4">Execution attempts</h2>
+            {historyError ? <p role="alert" className="text-sm text-red-700">{historyError}</p> : history.attempts.length === 0 ? (
+              <p className="text-sm text-[#6B7280]">No execution attempts recorded. Jobs that ran before history was enabled may have no records.</p>
+            ) : (
+              <ol className="space-y-4">
+                {history.attempts.map((attempt) => (
+                  <li key={attempt.attempt} className="rounded-xl border border-[#E5E7EB] p-4 text-sm space-y-2">
+                    <p className="font-medium">Attempt {attempt.attempt + 1} · {{ running: "Running", completed: "Completed", retry: "Retry scheduled", failed: "Failed" }[attempt.status]}</p>
+                    <p className="text-xs text-[#6B7280]">Started: {attempt.started_at ? fmt(attempt.started_at) : "Not recorded"} · Finished: {attempt.finished_at ? fmt(attempt.finished_at) : "In progress"}</p>
+                    {attempt.error && <p className="break-words text-red-700">{attempt.error}{attempt.http_status ? ` · HTTP ${attempt.http_status}` : ""}</p>}
+                    {attempt.error && <p className="text-xs text-[#6B7280]">{attempt.retryable ? "Temporary failure" : "Permanent failure"}{attempt.status === "failed" && attempt.retryable ? " · retry budget exhausted" : ""}</p>}
+                    {attempt.next_attempt_at && <p className="text-xs text-[#6B7280]">Retry scheduled for {fmt(attempt.next_attempt_at)}</p>}
                   </li>
-                );
-              })}
-            </ol>
+                ))}
+              </ol>
+            )}
+            {history.has_more && <p className="mt-3 text-xs text-[#6B7280]">Showing the latest 50 attempts. Older attempts remain stored.</p>}
           </div>
         </div>
       </main>

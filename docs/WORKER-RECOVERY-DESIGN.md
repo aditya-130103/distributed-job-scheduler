@@ -114,7 +114,7 @@ The process experiment kept an HTTP task active for seven seconds with Redis dow
 
 A second experiment used SIGSTOP/SIGCONT: recovery committed the retry while Redis was down, another worker completed it after Redis returned, and the resumed original worker logged execution.lease_lost without changing the completed state. The receiver again recorded two calls and one deduplicated effect.
 
-See [the repeatable procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment). Persisted execution-attempt history, general PEL cleanup, and production throughput remain separate work. Notification attempt history and crash recovery are covered by [S07](WEBHOOK-DELIVERY.md).
+See [the repeatable procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment). [Durable job retries](JOB-RETRIES.md) now persist execution-attempt history and schedule recovered executions with backoff. General PEL cleanup and production throughput remain separate work. Notification attempt history and crash recovery are covered by [S07](WEBHOOK-DELIVERY.md).
 
 ## Support signals
 
