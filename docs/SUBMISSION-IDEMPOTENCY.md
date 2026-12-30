@@ -1,6 +1,6 @@
 # Idempotent job submission
 
-Status: implemented and validated locally on 2026-12-30. This increment protects POST /jobs retries; delayed execution retries and quotas remain separate work.
+Status: implemented and validated locally. This increment protects POST /jobs retries; delayed execution retries and quotas remain separate work.
 
 ## Problem
 

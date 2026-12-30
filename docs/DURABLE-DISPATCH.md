@@ -38,7 +38,7 @@ Coverage includes:
 - Execution-lease renewal/expiry, rejection after lock waiting, completion versus recovery arbitration, bounded concurrent recovery, atomic retry/DLQ insertion, and Redis-down publication of recovered attempts.
 - Local cancellation after renewal uncertainty, task-deadline caps, metadata migration/rollback, and stable HTTP idempotency keys across retries.
 
-A previous local smoke test on 2026-12-29 verified acceptance with Redis absent and publication after API restart and Redis restoration, including dispatcher claim expiry. The new data-loss experiment below verifies recovery after confirmed publication. Both are additional process checks, outside make integration. Kubernetes rollout/load behavior has not been validated.
+A local smoke test verified acceptance with Redis absent and publication after API restart and Redis restoration, including dispatcher claim expiry. The new data-loss experiment below verifies recovery after confirmed publication. Both are additional process checks, outside make integration. Kubernetes rollout/load behavior has not been validated.
 
 ## Manual Redis data-loss experiment
 
@@ -52,7 +52,7 @@ Run this only against a disposable development deployment. Use a dedicated Redis
 6. Verify delivery.rearmed with reason=missing, a new outbox.published receipt, then job.completed. Confirm the same event ID, unchanged execution attempt, increased publication count, and one target invocation in this scenario.
 7. Stop the owned processes and remove the disposable database/fixtures.
 
-Recorded local result, 2026-12-29: **completed in 5.42 seconds after Redis restart**, same API/worker PIDs, publication count 1 → 2, execution attempt 0 → 0, same event ID, changed receipt, and one HTTP target invocation. This used short test settings; it is not a default recovery-latency SLA or an exactly-once guarantee.
+Recorded local result: **completed in 5.42 seconds after Redis restart**, same API/worker PIDs, publication count 1 → 2, execution attempt 0 → 0, same event ID, changed receipt, and one HTTP target invocation. This used short test settings; it is not a default recovery-latency SLA or an exactly-once guarantee.
 
 For a simpler stream-loss check, pause/disconnect the worker as above, wait for publication, then DEL jobs on the disposable Redis and resume. Automated integration tests cover this case and group-only loss separately.
 
@@ -144,7 +144,7 @@ Use disposable stores, owned processes, and a local HTTP fixture that deduplicat
 7. Repeat using SIGSTOP instead of SIGKILL. After worker B completes, resume A with SIGCONT and verify old ownership is rejected and the completed state remains unchanged.
 8. Stop only the owned processes and remove the disposable database.
 
-Recorded SIGKILL result on 2026-12-29: retry committed while Redis was down in 6.81 seconds; completed 9.22 seconds after worker death. The API and surviving worker stayed running, execution attempt changed 0 → 1, retry-event publication attempts reached 2, and the idempotent target recorded two invocations/one effect. These native-process checks supplement the integration suite; Kubernetes behavior and heavy-load capacity are not established by them.
+Recorded SIGKILL result: retry committed while Redis was down in 6.81 seconds; completed 9.22 seconds after worker death. The API and surviving worker stayed running, execution attempt changed 0 → 1, retry-event publication attempts reached 2, and the idempotent target recorded two invocations/one effect. These native-process checks supplement the integration suite; Kubernetes behavior and heavy-load capacity are not established by them.
 
 The SIGSTOP/SIGCONT variant also passed: retry committed after 7.12 seconds, completed state remained intact after the original worker resumed and detected lease loss, and the receiver recorded two invocations/one effect.
 

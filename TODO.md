@@ -1,6 +1,6 @@
 # Distributed Job Scheduler — TODO
 
-Updated 2026-12-30 against the implementation through 5e3ab4d. A checked item completes the action stated: configuring a manifest does not complete its live validation. Unchecked items remain open. The Brain improvement plan uses the same S01–S20 work areas and keeps historical findings separate from current checklists.
+A checked item completes the action stated: configuring a manifest does not complete its live validation. Unchecked items remain open. The Brain improvement plan uses the same S01–S20 work areas and keeps historical findings separate from current checklists.
 
 ## Next increment — destination circuit breakers (S07/S08/S14)
 

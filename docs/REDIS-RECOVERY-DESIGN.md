@@ -1,6 +1,6 @@
 # Redis delivery recovery: design and reasoning
 
-Updated 2026-12-29. **Implemented with migration 000004 and real PostgreSQL/Redis integration tests.** This recovers delivery **before an execution is claimed**. Running work uses the separate [execution-lease protocol](WORKER-RECOVERY-DESIGN.md); new callbacks use the separate [durable notification protocol](WEBHOOK-DELIVERY.md). See [architecture](ARCHITECTURE.md) and [validation/rollout](DURABLE-DISPATCH.md).
+**Implemented with migration 000004 and real PostgreSQL/Redis integration tests.** This recovers delivery **before an execution is claimed**. Running work uses the separate [execution-lease protocol](WORKER-RECOVERY-DESIGN.md); new callbacks use the separate [durable notification protocol](WEBHOOK-DELIVERY.md). See [architecture](ARCHITECTURE.md) and [validation/rollout](DURABLE-DISPATCH.md).
 
 ## 1. Why the outbox needs delivery recovery
 

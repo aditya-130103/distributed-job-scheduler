@@ -1,6 +1,6 @@
 # Requirements and implementation scope
 
-Updated 2026-12-30. See [architecture](ARCHITECTURE.md) for the implemented flow and [tests/rollout](DURABLE-DISPATCH.md) for validation and upgrading.
+See [architecture](ARCHITECTURE.md) for the implemented flow and [tests/rollout](DURABLE-DISPATCH.md) for validation and upgrading.
 
 ## Purpose
 

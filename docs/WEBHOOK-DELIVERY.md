@@ -71,7 +71,7 @@ Status reports the latest 20 attempt records, with newest replay/attempt first. 
 
 ## Acceptance checks and results
 
-Automated coverage tests completion and final failure (including execution-lease exhaustion), no callback for intermediate retries, and atomic rollback if notification insertion fails. It also tests concurrent claims, delayed retry across notifier reconstruction, HTTP timeouts/status policy, expired claims and stale finalization, maximum-attempt exhaustion, stable duplicate identity, bounded slots/shutdown, and controlled replay. All four backend modules passed test/check.sh --integration with race detection and go vet on 2026-12-29 using disposable PostgreSQL/Redis. Both Compose configs and the notifier Kubernetes schema validate. Kubernetes rollout and callback throughput have not been tested.
+Automated coverage tests completion and final failure (including execution-lease exhaustion), no callback for intermediate retries, and atomic rollback if notification insertion fails. It also tests concurrent claims, delayed retry across notifier reconstruction, HTTP timeouts/status policy, expired claims and stale finalization, maximum-attempt exhaustion, stable duplicate identity, bounded slots/shutdown, and controlled replay. All four backend modules passed test/check.sh --integration with race detection and go vet using disposable PostgreSQL/Redis. Both Compose configs and the notifier Kubernetes schema validate. Kubernetes rollout and callback throughput have not been tested.
 
 Additional loopback process experiments used actual API, worker, and notifier binaries with a disposable database and receiver:
 

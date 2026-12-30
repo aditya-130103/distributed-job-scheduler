@@ -1,6 +1,6 @@
 # Job execution and outbound destination policy
 
-Status: implemented and validated locally on 2026-12-30. This completes the next S01 application-level boundary after team authentication. Network isolation and trusted custom-code sandboxing remain separate deployment work.
+Status: implemented and validated locally. This completes the next S01 application-level boundary after team authentication. Network isolation and trusted custom-code sandboxing remain separate deployment work.
 
 ## Why this change
 

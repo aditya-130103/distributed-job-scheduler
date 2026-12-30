@@ -1,6 +1,6 @@
 # Persistent storage and recovery
 
-Updated 2026-12-29. This is a single-instance development deployment, with persistent storage configured for PostgreSQL and Redis. It is not a highly available database installation.
+This is a single-instance development deployment, with persistent storage configured for PostgreSQL and Redis. It is not a highly available database installation.
 
 ## Why this change comes next
 
@@ -118,7 +118,7 @@ For the old Kubernetes installation, use `deployment/postgres` instead of `postg
 
 ## Validation and remaining work
 
-Validation on 2026-12-29 used PostgreSQL 16 / Redis 7 Alpine containers through Docker Compose 5.7.0 on the local Podman engine, in an isolated project with no published ports. All five SQL migrations were applied before inserting a job/outbox pair. Redis held two stream entries, a worker group, one delivered pending entry, and one unread entry. No application or user database was migrated.
+Validation used PostgreSQL 16 / Redis 7 Alpine containers through Docker Compose 5.7.0 on the local Podman engine, in an isolated project with no published ports. All five SQL migrations were applied before inserting a job/outbox pair. Redis held two stream entries, a worker group, one delivered pending entry, and one unread entry. No application or user database was migrated.
 
 | Check | Result |
 |---|---|

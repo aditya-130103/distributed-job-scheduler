@@ -1,6 +1,6 @@
 # Worker execution leases and crash recovery
 
-Updated 2026-12-29. **Implemented with migration 000005 and validated against real PostgreSQL/Redis.** The design was published first in f03c737. This extends the existing transactional outbox and [pending-delivery recovery](REDIS-RECOVERY-DESIGN.md).
+**Implemented with migration 000005 and validated against real PostgreSQL/Redis.** This extends the existing transactional outbox and [pending-delivery recovery](REDIS-RECOVERY-DESIGN.md).
 
 ## Problem and ownership scope
 

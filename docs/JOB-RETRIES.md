@@ -1,6 +1,6 @@
 # Durable job retries
 
-Status: implemented and validated locally on 2026-12-30. This increment adds retry classification, delayed execution retries and persisted attempt history. Destination circuit breakers for jobs and callbacks are the agreed next increment and are not implemented yet; track their design and validation in [TODO](../TODO.md#next-increment--destination-circuit-breakers-s07s08s14).
+Status: implemented and validated locally. This increment adds retry classification, delayed execution retries and persisted attempt history. Destination circuit breakers for jobs and callbacks are the agreed next increment and are not implemented yet; track their design and validation in [TODO](../TODO.md#next-increment--destination-circuit-breakers-s07s08s14).
 
 ## Problem and decisions
 
@@ -60,7 +60,7 @@ Drain/stop older workers and stop old API dispatch/recovery processes before mig
 
 Test failure classification, bounded jitter and Retry-After, atomic claim/history, rollback of outcomes/history/events, stale ownership, due-time guards, cancellation, scoped history and unchanged idempotency. Exercise a failing receiver that later recovers; restart services while waiting, lose Redis while scheduling, kill a worker, and verify one recorded attempt per claim plus terminal callback behavior. Use disposable fixtures and preserve presentation data. These checks do not claim measured heavy-load capacity.
 
-### Validation evidence — 2026-12-30
+### Validation evidence
 
 | Check | Result |
 |---|---|

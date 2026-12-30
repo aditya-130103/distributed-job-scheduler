@@ -1,6 +1,6 @@
 # Architecture and job delivery
 
-Updated 2026-12-30. Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004; execution leases and interrupted-worker recovery use 000005; durable notifications use 000006; team/application access uses 000007/000008.
+Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004; execution leases and interrupted-worker recovery use 000005; durable notifications use 000006; team/application access uses 000007/000008.
 
 Authentication now precedes job access: OIDC sessions authorize current human memberships; application keys authorize one application. Ownership is validated inside data operations. See [design](TEAM-ACCESS-DESIGN.md) and [setup/migration](TEAM-ACCESS.md).
 
@@ -11,7 +11,7 @@ Read this document for what the system currently does and why. Then read the [Re
 | Topic | Status | Evidence or next step |
 |---|---|---|
 | PostgreSQL as job authority, Redis Streams for delivery | Chosen architecture | Keep this path; compare alternatives through measurements rather than changing direction without evidence |
-| Transactional submission, outbox dispatch, atomic worker claims | Implemented in the pushed reliability baseline, through commit 7b1b2ac | PostgreSQL/Redis integration tests and CI |
+| Transactional submission, outbox dispatch, atomic worker claims | Implemented | PostgreSQL/Redis integration tests and CI |
 | Worker capacity limits, deadlines, shutdown draining | Implemented | Integration tests; draining is bounded, not automatic crash recovery |
 | Structured lifecycle logging | Implemented for API, worker, and notifier | Correlated stdout events, request IDs, and support triage guide |
 | Delivery-aware Redis reconciliation and consumer-group restoration | Implemented, migration 000004 | Real PostgreSQL/Redis tests, race/vet checks, and process-level Redis-loss experiment |
