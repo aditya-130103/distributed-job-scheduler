@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 func writeError(w http.ResponseWriter, message string, code int) {
@@ -132,6 +133,10 @@ func createJobHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "invalid type. allowed types are: noop, http_call, shell", http.StatusBadRequest)
 		return
 	}
+	if err := executionPolicy.ValidateJob(req.Type, req.Payload, req.CallbackURL); err != nil {
+		rejectExecution(w, r, scope, req.Type, err)
+		return
+	}
 	if req.MaxRetries < 0 {
 		writeError(w, "max_retries must be >= 0", http.StatusBadRequest)
 		return
@@ -223,6 +228,26 @@ func updateJobHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	var current Job
+	err = db.QueryRow(ctx, "SELECT type,payload,COALESCE(callback_url,'') FROM jobs j WHERE j.id=$1 AND j.status='pending' AND j.retry_count=0 AND "+scopeSQL("j", 2), append([]any{id}, scope.args()...)...).Scan(&current.Type, &current.Payload, &current.CallbackURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeMutationConflict(ctx, w, scope, id, "job can only be edited before its first execution")
+		return
+	}
+	if err != nil {
+		respondError(w, err)
+		return
+	}
+	if req.Payload != nil {
+		current.Payload = req.Payload
+	}
+	if req.CallbackURL != nil {
+		current.CallbackURL = *req.CallbackURL
+	}
+	if err := executionPolicy.ValidateJob(current.Type, current.Payload, current.CallbackURL); err != nil {
+		rejectExecution(w, r, scope, current.Type, err)
+		return
+	}
 	tag, err := db.Exec(ctx, `UPDATE jobs j
         SET payload=COALESCE($1::jsonb,payload), max_retries=COALESCE($2,max_retries),
             timeout_seconds=COALESCE($3,timeout_seconds), callback_url=COALESCE($4,callback_url), updated_at=now()

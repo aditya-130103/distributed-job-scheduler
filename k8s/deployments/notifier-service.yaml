@@ -17,6 +17,16 @@ spec:
           image: notifier-service:v1
           imagePullPolicy: Never
           env:
+            - name: ALLOW_SHELL_JOBS
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: ALLOW_SHELL_JOBS
+            - name: EXECUTION_ALLOWED_DESTINATIONS
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: EXECUTION_ALLOWED_DESTINATIONS
             - name: DB_USER
               valueFrom:
                 secretKeyRef:

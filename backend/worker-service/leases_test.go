@@ -189,7 +189,7 @@ func TestHTTPExecutionRetryKeepsStableIdempotencyKey(t *testing.T) {
 	defer server.Close()
 	payload, _ := json.Marshal(map[string]string{"url": server.URL})
 	for attempt := 0; attempt < 2; attempt++ {
-		if err := executeJob(context.Background(), Job{ID: "logical-job", Type: "http_call", Payload: payload, TimeoutSeconds: 1, RetryCount: attempt}); err != nil {
+		if err := executorForURL(t, server.URL).execute(context.Background(), Job{ID: "logical-job", Type: "http_call", Payload: payload, TimeoutSeconds: 1, RetryCount: attempt}); err != nil {
 			t.Fatal(err)
 		}
 	}

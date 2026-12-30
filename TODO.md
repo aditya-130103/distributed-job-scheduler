@@ -27,7 +27,9 @@ Implemented access boundary: [design](docs/TEAM-ACCESS-DESIGN.md) and [setup/upg
 - [x] Add one-time administrator bootstrap and last-owner protection, including concurrent-change tests
 - [x] Provide a persistent local platform with PostgreSQL-backed identity and no precreated employee accounts or teams
 - [ ] Add invitation/directory automation and pagination for bounded management lists when needed
-- [ ] Finish shell/destination restrictions and deployment isolation before shared hosting
+- [x] Enforce [execution policy](docs/EXECUTION-POLICY.md): default shell denial, approved HTTP/callback origins, DNS/IP validation at connection time, no redirects/proxies, and terminal policy failures
+- [x] Show available job types and approved destinations in the dashboard; validate API/worker/notifier restrictions with isolated receivers
+- [ ] Finish workload/network isolation before shared hosting; add per-application destination approvals when required
 
 - [x] Implement [delivery-aware reconciliation](docs/REDIS-RECOVERY-DESIGN.md): receipt/version metadata, fair reservations, bounded Redis checks, conditional same-attempt repair
 - [x] Restore consumer groups at 0 and recover abandoned deliveries only while PostgreSQL still says pending
@@ -37,7 +39,7 @@ Implemented access boundary: [design](docs/TEAM-ACCESS-DESIGN.md) and [setup/upg
 - [x] Define/test receipt bootstrap for legacy published events; same event/attempt, normal worker duplicate guards
 - [ ] Define safe Redis/outbox retention and cleanup of old PEL remnants/tombstones
 - [x] [Durable completion/failure webhooks](docs/WEBHOOK-DELIVERY.md): atomic notification creation, bounded sends, persisted retries/attempts, crash recovery, inspection and exhausted-delivery replay
-- [ ] Sign webhooks, authorize destinations/replay, add per-destination limits and safe delivery-history retention
+- [ ] Sign webhooks, add per-destination limits and safe delivery-history retention; scoped replay and platform destination authorization are implemented
 - [ ] Add delayed job retries, explicit zero-retry submission semantics, and attempt history
 - [ ] Test KEDA scale-up/down under load with bounded execution slots and recovery
 - [ ] Define workload and latency/recovery objectives; benchmark sustained load, bursts, and replica scaling before claiming heavy-load capacity

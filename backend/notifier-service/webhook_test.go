@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -23,7 +24,7 @@ func TestWebhookHTTPPolicy(t *testing.T) {
 				w.WriteHeader(tc.code)
 			}))
 			defer server.Close()
-			client := webhookClient(time.Second)
+			client := testWebhookClient(t, server.URL, time.Second)
 			defer client.CloseIdleConnections()
 			result := sendWebhook(context.Background(), client, notification{ID: "event", URL: server.URL, Payload: []byte("{}")})
 			if result.Status != tc.code || result.Retry != tc.retry || (result.Error == "") != (tc.code < 300) {
@@ -32,7 +33,7 @@ func TestWebhookHTTPPolicy(t *testing.T) {
 		})
 	}
 	for _, raw := range []string{"file:///tmp/secret", "http://user:password@localhost", "bad-url", "https://example.com/#fragment"} {
-		if result := sendWebhook(context.Background(), webhookClient(time.Second), notification{URL: raw}); result.Error != "invalid_callback_url" || result.Retry {
+		if result := sendWebhook(context.Background(), webhookClient(time.Second, executionpolicy.DenyAll()), notification{URL: raw}); result.Error != "invalid_callback_url" || result.Retry {
 			t.Fatalf("bad destination accepted: %+v", result)
 		}
 	}
@@ -50,7 +51,7 @@ func TestWebhookDeadlineAndRetryAfter(t *testing.T) {
 	defer close(release)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	client := webhookClient(time.Second)
+	client := testWebhookClient(t, server.URL, time.Second)
 	defer client.CloseIdleConnections()
 	result := sendWebhook(ctx, client, notification{URL: server.URL, Payload: []byte("{}")})
 	if result.Error != "request_cancelled_or_timed_out" || !result.Retry {

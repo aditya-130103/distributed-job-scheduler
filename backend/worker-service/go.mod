@@ -25,3 +25,7 @@ require (
 	golang.org/x/text v0.40.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
+
+require github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy v0.0.0
+
+replace github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy => ../executionpolicy

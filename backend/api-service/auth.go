@@ -128,7 +128,7 @@ func meHandler(w http.ResponseWriter, r *http.Request) {
 		writeError(w, "user session required", 403)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"id": p.UserID, "name": p.Name, "email": p.Email, "csrf_token": p.CSRF, "platform_admin": p.PlatformAdmin, "email_verified": p.EmailVerified})
+	writeJSON(w, 200, map[string]any{"id": p.UserID, "name": p.Name, "email": p.Email, "csrf_token": p.CSRF, "platform_admin": p.PlatformAdmin, "email_verified": p.EmailVerified, "execution_policy": map[string]any{"shell_enabled": executionPolicy.ShellAllowed(), "allowed_origins": executionPolicy.Origins()}})
 }
 func teamsHandler(w http.ResponseWriter, r *http.Request) {
 	p, err := requestPrincipal(r)

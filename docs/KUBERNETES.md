@@ -129,25 +129,18 @@ See [docs/PROMETHEUS-GRAFANA.md](PROMETHEUS-GRAFANA.md) for full details on metr
 All images must be built with `DOCKER_BUILDKIT=0` (legacy builder) so they land in the standard Docker daemon store where `kind load` can find them. The new BuildKit writes to an isolated store that kind cannot access.
 
 ```bash
-cd backend/db
-DOCKER_BUILDKIT=0 docker build -t db:v2 .
+DOCKER_BUILDKIT=0 docker build -t db:v2 backend/db
 
-cd backend/api-service
-DOCKER_BUILDKIT=0 docker build -t api-service:v3 .
+DOCKER_BUILDKIT=0 docker build -f backend/api-service/Dockerfile -t api-service:v3 backend
 
-cd backend/worker-service
-DOCKER_BUILDKIT=0 docker build -t worker-service:v2 .
+DOCKER_BUILDKIT=0 docker build -f backend/worker-service/Dockerfile -t worker-service:v2 backend
 
-cd backend/notifier-service
-DOCKER_BUILDKIT=0 docker build -t notifier-service:v1 .
+DOCKER_BUILDKIT=0 docker build -f backend/notifier-service/Dockerfile -t notifier-service:v1 backend
 
-cd frontend/dashboard
-DOCKER_BUILDKIT=0 docker build \
-  --build-arg NEXT_PUBLIC_API_URL=http://localhost:3001 \
-  -t frontend:v3 .
+DOCKER_BUILDKIT=0 docker build -t frontend:v3 frontend/dashboard
 ```
 
-> **Frontend note:** `NEXT_PUBLIC_*` env vars are baked into the JS bundle at build time — setting them in Deployment YAML has no effect. The `--build-arg` above bakes `localhost:3001` which matches the port-forward for local access.
+> Run these commands from the repository root. The Go service build contexts include the shared executionpolicy module. The dashboard uses the runtime API_URL through its same-origin proxy.
 
 ---
 
@@ -258,8 +251,7 @@ kubectl get secret -n monitoring prometheus-grafana \
 
 ```bash
 # 1. Rebuild (example: worker-service)
-cd backend/worker-service
-DOCKER_BUILDKIT=0 docker build -t worker-service:v3 .
+DOCKER_BUILDKIT=0 docker build -f backend/worker-service/Dockerfile -t worker-service:v3 backend
 
 # 2. Load into cluster
 kind load docker-image worker-service:v3 --name multi-node-cluster

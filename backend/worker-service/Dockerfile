@@ -1,11 +1,13 @@
 FROM golang:1.25-alpine AS builder
 
-WORKDIR /app
+WORKDIR /src/worker-service
 
-COPY go.mod go.sum ./
+COPY worker-service/go.mod worker-service/go.sum ./
+COPY executionpolicy/go.mod /src/executionpolicy/go.mod
 RUN go mod download
 
-COPY . .
+COPY executionpolicy /src/executionpolicy
+COPY worker-service .
 RUN go build -o worker-service .
 
 FROM alpine:3.20
@@ -14,7 +16,7 @@ RUN apk add --no-cache ca-certificates && addgroup -S app && adduser -S -G app -
 
 WORKDIR /app
 
-COPY --from=builder /app/worker-service .
+COPY --from=builder /src/worker-service/worker-service .
 
 USER app
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"testing"
 	"time"
 
@@ -16,7 +17,10 @@ func TestConsumerRestoresMissingAndDeletedGroupsWithoutRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	done := make(chan struct{})
-	go func() { defer close(done); consumeJobs(ctx, ctx, "recovery-worker", 1, leaseConfig{}) }()
+	go func() {
+		defer close(done)
+		consumeJobs(ctx, ctx, "recovery-worker", 1, leaseConfig{}, newJobExecutor(executionpolicy.DenyAll()).execute)
+	}()
 	defer func() { cancel(); <-done }()
 	for _, loss := range []string{"initial", "group", "stream"} {
 		if loss == "group" {

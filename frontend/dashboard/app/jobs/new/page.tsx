@@ -9,23 +9,34 @@ import { JobType } from "../../lib/types";
 import Navbar from "../../components/Navbar";
 
 const JOB_TYPES: { value: JobType; label: string; description: string }[] = [
-  { value: "noop",     label: "No-op",     description: "Dummy job, no execution" },
-  { value: "http_call", label: "HTTP Call", description: "Send an HTTP request" },
-  { value: "shell",    label: "Shell",     description: "Execute a shell command" },
+  { value: "noop", label: "No-op", description: "Dummy job, no execution" },
+  {
+    value: "http_call",
+    label: "HTTP Call",
+    description: "Send an HTTP request",
+  },
+  { value: "shell", label: "Shell", description: "Execute a shell command" },
 ];
 
 const DEFAULT_PAYLOADS: Record<JobType, string> = {
-  noop:     "{}",
-  http_call: JSON.stringify({ url: "https://httpbin.org/get", method: "GET" }, null, 2),
-  shell:    JSON.stringify({ command: "echo hello" }, null, 2),
+  noop: "{}",
+  http_call: JSON.stringify({ url: "https://tasks.example.com/" }, null, 2),
+  shell: JSON.stringify({ command: "echo hello" }, null, 2),
 };
 
 export default function NewJobPage() {
   const router = useRouter();
-  const {scope, canWrite, applications} = useAccess();
-  const [applicationID,setApplicationID] = useState(scope.applicationID);
+  const { scope, canWrite, applications, user } = useAccess();
+  const policy = user.execution_policy;
+  const origins = policy?.allowed_origins ?? [];
+  const [applicationID, setApplicationID] = useState(scope.applicationID);
   const alive = useRef(true);
-  useEffect(() => {alive.current=true;return () => {alive.current=false;};},[]);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const [type, setType] = useState<JobType>("noop");
   const [payload, setPayload] = useState(DEFAULT_PAYLOADS.noop);
   const [maxRetries, setMaxRetries] = useState(3);
@@ -36,7 +47,11 @@ export default function NewJobPage() {
 
   function handleTypeChange(t: JobType) {
     setType(t);
-    setPayload(DEFAULT_PAYLOADS[t]);
+    setPayload(
+      t === "http_call" && origins.length
+        ? JSON.stringify({ url: origins[0] + "/" }, null, 2)
+        : DEFAULT_PAYLOADS[t],
+    );
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -52,14 +67,17 @@ export default function NewJobPage() {
         setSubmitting(false);
         return;
       }
-      const job = await createJob({
-        application_id: applicationID,
-        type,
-        payload: parsedPayload,
-        max_retries: maxRetries,
-        timeout_seconds: timeoutSeconds,
-        callback_url: callbackUrl || undefined,
-      }, scope);
+      const job = await createJob(
+        {
+          application_id: applicationID,
+          type,
+          payload: parsedPayload,
+          max_retries: maxRetries,
+          timeout_seconds: timeoutSeconds,
+          callback_url: callbackUrl || undefined,
+        },
+        scope,
+      );
       if (!alive.current) return;
       router.push(`/jobs/${job.id}?team_id=${job.team_id}`);
     } catch (e) {
@@ -69,7 +87,12 @@ export default function NewJobPage() {
     }
   }
 
-  if (!canWrite) return <main className="p-10">Your team role allows viewing jobs. An operator can submit jobs.</main>;
+  if (!canWrite)
+    return (
+      <main className="p-10">
+        Your team role allows viewing jobs. An operator can submit jobs.
+      </main>
+    );
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -84,10 +107,27 @@ export default function NewJobPage() {
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
-            <label className="block">Application
-              <select required aria-label="Job application" className="ml-3 rounded border p-2" value={applicationID} onChange={e=>setApplicationID(e.target.value)}>
+            <label className="block">
+              Application
+              <select
+                required
+                aria-label="Job application"
+                className="ml-3 rounded border p-2"
+                value={applicationID}
+                onChange={(e) => setApplicationID(e.target.value)}
+              >
                 <option value="">Choose an application</option>
-                {applications.filter(a=>a.enabled && (!scope.applicationID || a.id===scope.applicationID)).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+                {applications
+                  .filter(
+                    (a) =>
+                      a.enabled &&
+                      (!scope.applicationID || a.id === scope.applicationID),
+                  )
+                  .map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
               </select>
             </label>
             {/* Job type selector */}
@@ -96,30 +136,63 @@ export default function NewJobPage() {
                 Job Type
               </label>
               <div className="grid grid-cols-3 gap-3">
-                {JOB_TYPES.map(({ value, label, description }) => (
+                {JOB_TYPES.filter(
+                  (item) => item.value !== "shell" || policy?.shell_enabled,
+                ).map(({ value, label, description }) => (
                   <button
                     key={value}
                     type="button"
+                    disabled={value === "http_call" && origins.length === 0}
                     onClick={() => handleTypeChange(value)}
-                    className={`text-left px-4 py-3 rounded-xl border transition-all duration-150 ${
+                    className={`text-left px-4 py-3 rounded-xl border transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed ${
                       type === value
                         ? "border-[#6366F1] bg-indigo-50 shadow-sm"
                         : "border-[#E5E7EB] bg-white hover:bg-gray-50 hover:border-gray-300"
                     }`}
                   >
-                    <p className={`text-sm font-semibold ${type === value ? "text-[#6366F1]" : "text-[#111827]"}`}>
+                    <p
+                      className={`text-sm font-semibold ${type === value ? "text-[#6366F1]" : "text-[#111827]"}`}
+                    >
                       {label}
                     </p>
-                    <p className="text-xs text-[#6B7280] mt-0.5">{description}</p>
+                    <p className="text-xs text-[#6B7280] mt-0.5">
+                      {description}
+                    </p>
                   </button>
                 ))}
               </div>
             </div>
 
+            <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-950">
+              {origins.length ? (
+                <>
+                  <p className="font-medium">
+                    Approved HTTP and callback destinations
+                  </p>
+                  <ul className="mt-2 space-y-1">
+                    {origins.map((origin) => (
+                      <li key={origin} className="break-all font-mono text-xs">
+                        {origin}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p>
+                  HTTP jobs and callbacks are unavailable until a platform
+                  administrator approves an application destination. You can
+                  submit a no-op job now.
+                </p>
+              )}
+            </div>
+
             {/* Payload */}
             <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
               <label className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide block mb-3">
-                Payload <span className="text-[#9CA3AF] normal-case font-normal">(JSON)</span>
+                Payload{" "}
+                <span className="text-[#9CA3AF] normal-case font-normal">
+                  (JSON)
+                </span>
               </label>
               <textarea
                 value={payload}
@@ -136,7 +209,9 @@ export default function NewJobPage() {
               </label>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="text-xs font-medium text-[#374151] block mb-1.5">Max Retries</label>
+                  <label className="text-xs font-medium text-[#374151] block mb-1.5">
+                    Max Retries
+                  </label>
                   <input
                     type="number"
                     min={0}
@@ -147,7 +222,9 @@ export default function NewJobPage() {
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-[#374151] block mb-1.5">Timeout (seconds)</label>
+                  <label className="text-xs font-medium text-[#374151] block mb-1.5">
+                    Timeout (seconds)
+                  </label>
                   <input
                     type="number"
                     min={1}
@@ -160,10 +237,12 @@ export default function NewJobPage() {
               </div>
               <div>
                 <label className="text-xs font-medium text-[#374151] block mb-1.5">
-                  Callback URL <span className="text-[#9CA3AF]">(optional)</span>
+                  Callback URL{" "}
+                  <span className="text-[#9CA3AF]">(optional)</span>
                 </label>
                 <input
                   type="url"
+                  disabled={origins.length === 0}
                   value={callbackUrl}
                   onChange={(e) => setCallbackUrl(e.target.value)}
                   placeholder="https://example.com/webhook"

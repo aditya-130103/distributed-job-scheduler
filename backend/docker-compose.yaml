@@ -39,8 +39,11 @@ services:
     restart: no
   api-service:
     build:
-      context: ./api-service
+      context: .
+      dockerfile: api-service/Dockerfile
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://localhost:3000}
       AUTH_ALLOW_HTTP: ${AUTH_ALLOW_HTTP:-true}
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
@@ -69,8 +72,11 @@ services:
       - "127.0.0.1:3001:3001"
   worker-service:
     build:
-      context: ./worker-service
+      context: .
+      dockerfile: worker-service/Dockerfile
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME}
@@ -88,8 +94,11 @@ services:
         condition: service_completed_successfully
   notifier-service:
     build:
-      context: ./notifier-service
+      context: .
+      dockerfile: notifier-service/Dockerfile
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME}

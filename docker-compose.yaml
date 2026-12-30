@@ -42,8 +42,11 @@ services:
 
   api-service:
     build:
-      context: ./backend/api-service
+      context: ./backend
+      dockerfile: api-service/Dockerfile
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       AUTH_PUBLIC_URL: ${AUTH_PUBLIC_URL:-http://localhost:3000}
       AUTH_ALLOW_HTTP: ${AUTH_ALLOW_HTTP:-true}
       OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
@@ -73,8 +76,11 @@ services:
 
   worker-service:
     build:
-      context: ./backend/worker-service
+      context: ./backend
+      dockerfile: worker-service/Dockerfile
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME}
@@ -93,8 +99,11 @@ services:
 
   notifier-service:
     build:
-      context: ./backend/notifier-service
+      context: ./backend
+      dockerfile: notifier-service/Dockerfile
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       DB_USER: ${DB_USER}
       DB_PASSWORD: ${DB_PASSWORD}
       DB_NAME: ${DB_NAME}

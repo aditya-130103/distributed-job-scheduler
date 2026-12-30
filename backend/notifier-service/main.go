@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"github.com/joho/godotenv"
 	"log"
 	"log/slog"
@@ -20,12 +21,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	policy, err := executionpolicy.LoadEnvironment()
+	if err != nil {
+		log.Fatal(err)
+	}
+	slog.Info("execution.policy_loaded", "approved_origins", len(policy.Origins()))
 	pool, err := connectDB(config.Concurrency + 2)
 	if err != nil {
 		log.Fatal("unable to initialize notifier database: ", logError(err))
 	}
 	defer pool.Close()
-	client := webhookClient(config.Timeout)
+	client := webhookClient(config.Timeout, policy)
 	defer client.CloseIdleConnections()
 	initMetrics()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -31,7 +31,7 @@ Build a durable background-job service for Go applications: accept work asynchro
 | Component | Behavior |
 |---|---|
 | API | Submit/list/read/edit/cancel jobs; transactional submission; embedded dispatcher, pending-delivery inspection, and expired-execution recovery |
-| Worker | Read Redis identifiers, claim current PostgreSQL attempt, execute noop/HTTP GET/shell, commit outcome before acknowledgement |
+| Worker | Read Redis identifiers, claim current PostgreSQL attempt, enforce execution policy, execute approved work, commit outcome before acknowledgement |
 | Retry/DLQ | Immediate job retries published through outbox; exhausted failures create jobs:dlq events |
 | Notifier | Poll due PostgreSQL notifications; bounded HTTP sends, durable backoff, fenced claim recovery, delivery history, and controlled replay |
 | Dashboard | OIDC login, team/application selectors, role-aware submission/cancellation, scoped totals and bounded polling |
@@ -47,10 +47,10 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 - Benchmark the implemented [delivery-aware reconciliation](REDIS-RECOVERY-DESIGN.md). Old published/pending work is an inspection candidate, not proof of loss. Validate inspection cost, recovery latency, and query plans against realistic backlog.
 - General PEL/history cleanup beyond best-effort abandoned pre-claim cleanup; measure heartbeat/recovery cost and validate Kubernetes worker disruption.
 - Durable delayed job retries with jitter, explicit retryability policy, attempt history, and controlled manual replay. Publication backoff already exists; job retry backoff is a separate feature.
-- Callback signing/secret management, outbound destination authorization, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery and stable IDs are implemented.
+- Callback signing/secret management, per-application destination approvals, per-destination limits, delivery retention, and cancellation-event semantics. Completion/failure delivery, stable IDs and platform destination authorization are implemented.
 - Validate Kubernetes PVC reuse after pod replacement; define backup/restore objectives and automate off-host backups and recurring restore drills. Configured volumes do not provide database HA or protection from losing kind nodes.
 - Safe stream/outbox retention, application readiness probes, and live validation of the configured lag-based scaling with bounded consumers.
-- Submission idempotency, per-type payload validation, and controlled outbound destinations. Public/shared deployments must not expose unrestricted shell execution.
+- Submission idempotency, richer per-type payload contracts, admission quotas and workload/network isolation. Shared profiles disable shell and enforce outbound destinations.
 - Measure scoped pagination/summary query plans and maintain recovery runbooks.
 
 ## Application integration target
@@ -59,7 +59,7 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 
 Teams own applications; users may belong to multiple teams as viewers, operators or owners. Go validates OIDC sessions for people and hashed, expiring, revocable application keys for machines. Every job and notification operation is scoped; keys cannot read another application in the same team. Login grants no membership automatically. The dashboard provides login, team/application selection, scoped totals, cursor pagination, and stale-request cancellation. See [design](TEAM-ACCESS-DESIGN.md) and [setup/migration](TEAM-ACCESS.md).
 
-Existing jobs require explicit mapping before migration 000008. API metrics use a private listener on 9090. Human job writes require an operator or owner role, a selected application for submission, and CSRF/Origin validation. Shell/outbound destination restrictions remain P0 work.
+Existing jobs require explicit mapping before migration 000008. API metrics use a private listener on 9090. Human job writes require an operator or owner role, a selected application for submission, and CSRF/Origin validation. The shared execution policy adds shell/outbound restrictions; deployment isolation remains P0 work.
 
 ### Internal platform administration
 
@@ -74,11 +74,15 @@ Existing jobs require explicit mapping before migration 000008. API metrics use 
 
 Migration 000009 adds owner roles, platform administration, key metadata and access audit. Existing teams receive no guessed owner; administrators explicitly assign their first owner. See [onboarding design](PLATFORM-ONBOARDING.md) and [local operation](LOCAL-PLATFORM.md).
 
+### Execution boundary
+
+Implemented and validated: [execution policy](EXECUTION-POLICY.md) denies shell by default, requires operator-approved HTTP/callback origins, validates DNS/IPs at connection time, and enforces rules at admission and execution. Redirects and environment proxies are disabled. Denied queued jobs fail durably without execution retries; forbidden callbacks exhaust without sending. The dashboard reflects the available types and origins. No migration is required; deploy the same settings across API/worker/notifier. Network isolation and sandboxed custom handlers remain follow-ups.
+
 ### Job and notification contract
 
 A caller should submit a named task, receive a job ID, inspect state/results/attempts, cancel when permitted, and receive a signed terminal event. Current completion/failure callbacks are durable but unsigned. A Go client and registered-handler API can make this reusable outside the repository.
 
-Current request body example (send an application Bearer key; human submission also selects team/application):
+Current request body example (the operator must first approve `https://example.com`; send an application Bearer key; human submission also selects team/application):
 
 ```json
 {

@@ -301,7 +301,7 @@ func TestExecutionHTTPFailureAndTimeout(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) }))
 			defer server.Close()
 			payload, _ := json.Marshal(map[string]string{"url": server.URL})
-			err := executeJob(context.Background(), Job{Type: "http_call", Payload: payload, TimeoutSeconds: 1})
+			err := executorForURL(t, server.URL).execute(context.Background(), Job{Type: "http_call", Payload: payload, TimeoutSeconds: 1})
 			if (err != nil) != (code >= 400) {
 				t.Fatalf("HTTP %d: %v", code, err)
 			}
@@ -310,7 +310,7 @@ func TestExecutionHTTPFailureAndTimeout(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
 	defer server.Close()
 	payload, _ := json.Marshal(map[string]string{"url": server.URL})
-	if err := executeJob(context.Background(), Job{Type: "http_call", Payload: payload, TimeoutSeconds: 1}); !errors.Is(err, context.DeadlineExceeded) {
+	if err := executorForURL(t, server.URL).execute(context.Background(), Job{Type: "http_call", Payload: payload, TimeoutSeconds: 1}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("deadline not enforced: %v", err)
 	}
 }
@@ -360,7 +360,10 @@ func TestWorkerSlotsAreBoundedAndDrain(t *testing.T) {
 	fetchCtx, stopFetch := context.WithCancel(ctx)
 	defer stopFetch()
 	done := make(chan struct{})
-	go func() { defer close(done); consumeJobs(fetchCtx, ctx, "bounded-worker", 2, leaseConfig{}) }()
+	go func() {
+		defer close(done)
+		consumeJobs(fetchCtx, ctx, "bounded-worker", 2, leaseConfig{}, executorForURL(t, server.URL).execute)
+	}()
 	for i := 0; i < 2; i++ {
 		select {
 		case <-started:

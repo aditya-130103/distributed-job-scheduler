@@ -76,6 +76,10 @@ curl -H "Authorization: Bearer $SCHEDULER_API_KEY" "$SCHEDULER_API_URL/jobs?limi
 
 The key chooses the application's ownership automatically. It cannot create teams, manage memberships, mint keys, or access another application's jobs. Humans use their OIDC session and team role.
 
+## Approve task and callback destinations
+
+The default profile permits no-op jobs. Shell is disabled, and HTTP jobs/callbacks require a platform operator to configure approved origins. Follow [execution policy configuration](EXECUTION-POLICY.md#apply-an-approved-destination-locally), preserve the secrets already in `.local/platform.env`, then run `dev/platform.sh up` and refresh the dashboard. Team/application registration does not grant outbound destination access.
+
 ## Observe and restart
 
 ```sh

@@ -81,9 +81,13 @@ services:
   api-service:
     <<: *runtime
     image: scheduler-api:local
-    build: ./backend/api-service
+    build:
+      context: ./backend
+      dockerfile: api-service/Dockerfile
     ports: ["127.0.0.1:3101:3001"]
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       <<: *db
       REDIS_HOST: redis
       REDIS_PORT: "6379"
@@ -103,8 +107,12 @@ services:
   worker-service:
     <<: *runtime
     image: scheduler-worker:local
-    build: ./backend/worker-service
+    build:
+      context: ./backend
+      dockerfile: worker-service/Dockerfile
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       <<: *db
       REDIS_HOST: redis
       REDIS_PORT: "6379"
@@ -115,8 +123,12 @@ services:
   notifier-service:
     <<: *runtime
     image: scheduler-notifier:local
-    build: ./backend/notifier-service
+    build:
+      context: ./backend
+      dockerfile: notifier-service/Dockerfile
     environment:
+      ALLOW_SHELL_JOBS: ${ALLOW_SHELL_JOBS:-false}
+      EXECUTION_ALLOWED_DESTINATIONS: ${EXECUTION_ALLOWED_DESTINATIONS:-[]}
       <<: *db
     depends_on:
       db: {condition: service_completed_successfully}

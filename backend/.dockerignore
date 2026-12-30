@@ -1,0 +1,8 @@
+**/.env
+**/*.env
+**/.git
+**/*.log
+api-service/api-service
+api-service/access-admin
+worker-service/worker-service
+notifier-service/notifier-service

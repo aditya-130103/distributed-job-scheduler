@@ -81,7 +81,7 @@ The application code paths remain identical for local/hosted environments. Local
 7. Show who changed access in the audit history; verify the last owner cannot be removed.
 8. Restart services and show retained teams/jobs/keys; stop only the owned local environment.
 
-Test concurrent last-owner changes, cross-team administration, key-as-admin rejection, revoked membership, one-time key reveal, audit atomicity, legacy-schema migration, and browser management flows. Keep the existing durability/race tests. Shell execution restrictions and outbound destination controls remain additional P0 work; administration UI does not provide execution isolation.
+Test concurrent last-owner changes, cross-team administration, key-as-admin rejection, revoked membership, one-time key reveal, audit atomicity, legacy-schema migration, and browser management flows. Keep the existing durability/race tests. The [execution policy](EXECUTION-POLICY.md) adds default shell denial and checked outbound destinations. Workload/network isolation remains P0 work; administration UI does not provide it.
 
 
 ## Validation recorded on 2026-12-30

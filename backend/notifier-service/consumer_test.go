@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -30,7 +32,37 @@ func seedNotification(t *testing.T, pool *pgxpool.Pool, destination string, max 
 func testNotifier(t *testing.T, pool *pgxpool.Pool) *notifier {
 	t.Helper()
 	c := notifierConfig{Concurrency: 2, Poll: 10 * time.Millisecond, Timeout: time.Second}
-	client := webhookClient(c.Timeout)
+	// Explicitly approve only receivers seeded in this disposable test database.
+	rows, err := pool.Query(context.Background(), "SELECT DISTINCT callback_url FROM webhook_deliveries")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var destinations []executionpolicy.Destination
+	seen := map[string]bool{}
+	for rows.Next() {
+		var raw string
+		if err = rows.Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		origin := u.Scheme + "://" + u.Host
+		if !seen[origin] {
+			seen[origin] = true
+			destinations = append(destinations, executionpolicy.Destination{Origin: origin, CIDRs: []string{"127.0.0.1/32", "::1/128"}})
+		}
+	}
+	if err = rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	rows.Close()
+	policy, err := executionpolicy.New(false, destinations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := webhookClient(c.Timeout, policy)
 	t.Cleanup(client.CloseIdleConnections)
 	return &notifier{db: pool, client: client, config: c}
 }

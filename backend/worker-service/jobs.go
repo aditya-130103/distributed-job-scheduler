@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -62,7 +63,7 @@ func (runner *jobRunner) finishJob(ctx context.Context, job Job, execErr error) 
 	if execErr != nil {
 		errorMessage = execErr.Error()
 		status = "failed"
-		if job.RetryCount < job.MaxRetries {
+		if job.RetryCount < job.MaxRetries && !executionpolicy.IsViolation(execErr) {
 			status = "pending"
 			attempt++
 		}

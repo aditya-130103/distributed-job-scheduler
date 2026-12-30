@@ -1,11 +1,13 @@
 FROM golang:1.25-alpine AS builder
 
-WORKDIR /app
+WORKDIR /src/notifier-service
 
-COPY go.mod go.sum ./
+COPY notifier-service/go.mod notifier-service/go.sum ./
+COPY executionpolicy/go.mod /src/executionpolicy/go.mod
 RUN go mod download
 
-COPY . .
+COPY executionpolicy /src/executionpolicy
+COPY notifier-service .
 RUN go build -o notifier-service .
 
 FROM alpine:3.20
@@ -13,7 +15,7 @@ FROM alpine:3.20
 RUN apk add --no-cache ca-certificates && addgroup -S app && adduser -S -G app -u 10001 app
 
 
-COPY --from=builder /app/notifier-service .
+COPY --from=builder /src/notifier-service/notifier-service .
 
 USER app
 

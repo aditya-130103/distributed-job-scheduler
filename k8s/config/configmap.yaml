@@ -12,3 +12,5 @@ data:
   AUTH_ALLOW_HTTP: "false"
   OIDC_ISSUER_URL: "" # Set your provider issuer before enabling dashboard login.
   OIDC_CLIENT_ID: ""
+  ALLOW_SHELL_JOBS: "false"
+  EXECUTION_ALLOWED_DESTINATIONS: "[]"

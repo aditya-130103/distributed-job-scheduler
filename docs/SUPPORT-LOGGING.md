@@ -55,9 +55,12 @@ The worker can begin before the publisher's log line arrives in a log collector.
 | execution.lease_lost | Local execution is being cancelled; expiry or ownership change prevents old-owner outcome writes |
 | execution.recovered | Expired execution became the next pending attempt or terminal failure; its retry/DLQ outbox event is committed even if Redis is down |
 | execution.recovery_failed | Recovery database transaction failed; inspect error, constraints, and dependency health |
+| execution.policy_loaded | Startup settings accepted; inspect shell_enabled and approved_origins counts |
+| job.rejected | Admission policy refused a create/edit; inspect reason and authorized scope, with no job/outbox mutation |
+| job.execution_blocked | Queued work violates the current policy; inspect reason, then confirm job.failed/outcome commit |
 | job.claim_skipped / delivery.skipped | Current durable state or attempt is ineligible; inspect current_status and current_attempt |
 | job.execution_failed then job.retry_scheduled | The attempt failed, but another execution is durably queued |
-| job.failed | Execution retries are exhausted; DLQ history and a configured notification obligation committed |
+| job.failed | Retries are exhausted or a permanent policy denial occurred; DLQ history and any configured notification obligation committed |
 | job.outcome_commit_failed | Result is uncommitted or uncertain; a remaining running lease can expire and trigger recovery. Check durable state and receiver idempotency before manual replay |
 | delivery.ack_failed | Durable outcome handling succeeded; Redis tracking may still show the entry as pending |
 | callback.outcome_committed | Delivered, scheduled for retry (pending), or exhausted; inspect HTTP status, reason, and retry_delay_ms |
@@ -70,7 +73,7 @@ Failures intentionally produced by a workload are WARN-level job events. Infrast
 
 Recovery repairs and degraded inspections are WARN; healthy per-entry observations and superseded repairs are DEBUG. API /metrics includes delivery_inspections_total and delivery_repairs_total with bounded outcome/reason labels. Correlate delivery.rearmed → outbox.published → job.started using job_id, event_id, and attempt. See [recovery design](REDIS-RECOVERY-DESIGN.md) for thresholds and exclusions.
 
-These structured events omit job payloads, HTTP destinations, and callback URLs. Wrapped HTTP transport errors omit their URL, retaining the underlying cause. Trusted shell jobs still inherit stdout/stderr; their command output is not covered by this redaction or guaranteed to be JSON.
+These structured events omit job payloads, HTTP destinations, and callback URLs. Policy and HTTP transport errors use sanitized reason codes; URLs, query strings and credentials are omitted. Trusted shell jobs still inherit stdout/stderr; their command output is not covered by this redaction or guaranteed to be JSON.
 
 ## Reading local logs
 
@@ -90,7 +93,7 @@ jq -s --arg id 'JOB_UUID' \
 
 - Persist an attempt/event timeline with actual queued, started, and finished timestamps. Logs can be lost and are not a transactional audit trail. The dashboard currently displays latest state, not full execution history.
 - Alert on repeated execution recovery/renewal failures and identify legacy unleased running rows. Use the [worker recovery procedure](DURABLE-DISPATCH.md#manual-worker-crash-and-redis-outage-experiment) to reproduce interrupted execution.
-- Add alerts for old pending notifications and exhausted deliveries; define retention for persisted callback attempts. Signed callbacks and per-destination controls remain pending.
+- Add alerts for old pending notifications and exhausted deliveries; define retention for persisted callback attempts. Signed callbacks and per-destination capacity limits remain pending; destination authorization is implemented.
 - Add centralized collection, retention/rotation, and alerts for old outbox events, stale running claims, unread lag, and pending-entry age. Local demo log files are not rotated.
 - Add readiness endpoints and actual dependency health to the UI. Its current health card summarizes job outcomes rather than testing dependencies.
 - Implement the dashboard Logs/Analytics/Settings routes or remove their placeholder links; they currently return 404. A useful support Logs page needs authenticated access and a real log/event backend.

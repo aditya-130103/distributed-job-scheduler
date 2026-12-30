@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"github.com/joho/godotenv"
 )
 
@@ -36,6 +37,13 @@ func main() {
 			log.Fatal("WORKER_CONCURRENCY must be between 1 and 128")
 		}
 	}
+	policy, err := executionpolicy.LoadEnvironment()
+	if err != nil {
+		log.Fatal(err)
+	}
+	executor := newJobExecutor(policy)
+	defer executor.client.CloseIdleConnections()
+	slog.Info("execution.policy_loaded", "shell_enabled", policy.ShellAllowed(), "approved_origins", len(policy.Origins()))
 	initDB()
 	defer db.Close()
 	initRedis()
@@ -55,7 +63,7 @@ func main() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		consumeJobs(fetchCtx, workCtx, consumerName, concurrency, lease)
+		consumeJobs(fetchCtx, workCtx, consumerName, concurrency, lease, executor.execute)
 	}()
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"github.com/joho/godotenv"
 )
 
@@ -32,6 +33,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	executionPolicy, err = executionpolicy.LoadEnvironment()
+	if err != nil {
+		log.Fatal(err)
+	}
+	slog.Info("execution.policy_loaded", "shell_enabled", executionPolicy.ShellAllowed(), "approved_origins", len(executionPolicy.Origins()))
 	initDB()
 	defer db.Close()
 

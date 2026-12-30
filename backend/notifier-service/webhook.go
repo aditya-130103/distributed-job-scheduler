@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,10 +18,8 @@ type webhookResult struct {
 	RetryAfter time.Duration
 }
 
-func webhookClient(timeout time.Duration) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxResponseHeaderBytes = 32 << 10
-	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+func webhookClient(timeout time.Duration, policy *executionpolicy.Policy) *http.Client {
+	return policy.Client(timeout)
 }
 
 func parseRetryAfter(raw string, now time.Time) time.Duration {
@@ -59,6 +58,9 @@ func sendWebhook(ctx context.Context, client *http.Client, d notification) webho
 	req.Header.Set("X-Scheduler-Event-ID", d.ID)
 	resp, err := client.Do(req)
 	if err != nil {
+		if executionpolicy.IsViolation(err) {
+			return webhookResult{Error: executionpolicy.Reason(err)}
+		}
 		// Do not persist net/http error strings containing destination URLs.
 		reason := "transport_error"
 		if ctx.Err() != nil {

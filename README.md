@@ -3,7 +3,7 @@
 > Start with the [local platform guide](docs/LOCAL-PLATFORM.md): persistent services, real OIDC login, administrator-created teams, and owner-managed applications and keys. Existing installations must follow the [migration guide](docs/TEAM-ACCESS.md). Job endpoints require a session or application key.
 
 
-A distributed job scheduling system built with Go microservices, deployed on Kubernetes (kind). Supports three job types with retry logic, a dead-letter queue, autoscaling via KEDA, and a full observability stack with Prometheus and Grafana.
+A distributed job scheduling system built with Go microservices, deployed on Kubernetes (kind). Supports no-op and approved HTTP jobs, with a trusted shell opt-in, retry logic, a dead-letter queue, autoscaling via KEDA, and a full observability stack with Prometheus and Grafana.
 
 ---
 
@@ -83,6 +83,7 @@ The original make up / make frontend developer setup remains available for separ
 | [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
 | [Durable notifications](docs/WEBHOOK-DELIVERY.md) | Completion/failure callbacks, persisted retries, notifier crash recovery, inspection and replay |
 | [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Implemented ownership, OIDC login, application keys, scoped dashboard, and staged rollout; [operations guide](docs/TEAM-ACCESS.md) |
+| [Execution policy](docs/EXECUTION-POLICY.md) | Default shell denial, approved HTTP/callback destinations, checked DNS/IP connections, configuration and failure behavior |
 | [Platform onboarding](docs/PLATFORM-ONBOARDING.md) | Why administrators create teams, owner permissions, identity lookup, atomic audit and key rotation; [local walkthrough](docs/LOCAL-PLATFORM.md) |
 | [Persistent storage and recovery](docs/PERSISTENCE.md) | Volume choices, Redis AOF, existing-install cutover, backup/restore, and durability limits |
 | [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
@@ -139,8 +140,10 @@ See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](
 | Type | Payload | Behaviour |
 |---|---|---|
 | `noop` | `{}` | Completes immediately, no-op |
-| `http_call` | `{"url": "https://..."}` | GET request; fails on non-2xx, transport error, or deadline |
-| `shell` | `{"command": "echo hi"}` | Runs via `sh -c`; fails on non-zero exit |
+| `http_call` | `{"url": "https://..."}` | GET to an approved origin; validates destination IPs, refuses redirects |
+| `shell` | `{"command": "echo hi"}` | Disabled by default; trusted installations may explicitly enable `sh -c` (not sandboxed) |
+
+The default destination list is empty: only no-op jobs without callbacks are available until an operator approves a receiver. See [configuration and rollout](docs/EXECUTION-POLICY.md). Policy violations fail permanently without job retries; blocked callbacks become exhausted.
 
 **Default values** when omitted or zero on creation: `max_retries=3`, `timeout_seconds=30`. Deadlines are enforced with a maximum of 3600 seconds. `WORKER_CONCURRENCY` defaults to 8 execution slots per worker.
 
@@ -228,31 +231,17 @@ kubectl get pods -n monitoring
 
 All images must be built with `DOCKER_BUILDKIT=0` (legacy builder) so they land in the standard Docker daemon store where `kind load` can find them.
 
+Run these commands from the repository root. Go service builds use the backend context so they include the shared execution policy module.
+
 ```bash
-# DB migration runner
-cd backend/db
-DOCKER_BUILDKIT=0 docker build -t db:v2 .
-
-# API service
-cd backend/api-service
-DOCKER_BUILDKIT=0 docker build -t api-service:v3 .
-
-# Worker service
-cd backend/worker-service
-DOCKER_BUILDKIT=0 docker build -t worker-service:v2 .
-
-# Notifier service
-cd backend/notifier-service
-DOCKER_BUILDKIT=0 docker build -t notifier-service:v1 .
-
-# Frontend — NEXT_PUBLIC_API_URL must be baked at build time
-cd frontend/dashboard
-DOCKER_BUILDKIT=0 docker build \
-  --build-arg NEXT_PUBLIC_API_URL=http://localhost:3001 \
-  -t frontend:v3 .
+DOCKER_BUILDKIT=0 docker build -t db:v2 backend/db
+DOCKER_BUILDKIT=0 docker build -f backend/api-service/Dockerfile -t api-service:v3 backend
+DOCKER_BUILDKIT=0 docker build -f backend/worker-service/Dockerfile -t worker-service:v2 backend
+DOCKER_BUILDKIT=0 docker build -f backend/notifier-service/Dockerfile -t notifier-service:v1 backend
+DOCKER_BUILDKIT=0 docker build -t frontend:v3 frontend/dashboard
 ```
 
-> **Frontend note:** `NEXT_PUBLIC_*` env vars are inlined into the JavaScript bundle at `npm run build`. Setting them in the Deployment YAML has no effect. The `--build-arg` above bakes `localhost:3001` in — this matches the port-forward used for local access. If you deploy behind an ingress, rebuild with the ingress hostname instead.
+The dashboard uses a same-origin API proxy; configure its server-side `API_URL` at runtime. Browser requests do not require a baked-in API address.
 
 ---
 
@@ -373,6 +362,8 @@ kubectl get secret -n monitoring prometheus-grafana \
 Base URL: `http://localhost:3001`
 
 ### Create a job
+
+This HTTP/callback example requires both origins to be explicitly approved by an operator. Without approvals, submit `{"type":"noop"}`. All job endpoints require authentication.
 
 ```
 POST /jobs
@@ -549,8 +540,7 @@ The full loop for any service change:
 
 ```bash
 # 1. Rebuild (example: api-service)
-cd backend/api-service
-DOCKER_BUILDKIT=0 docker build -t api-service:v4 .
+DOCKER_BUILDKIT=0 docker build -f backend/api-service/Dockerfile -t api-service:v4 backend
 
 # 2. Load into kind
 kind load docker-image api-service:v4 --name multi-node-cluster
@@ -563,12 +553,10 @@ kubectl apply -f k8s/deployments/api-service.yaml
 kubectl rollout status deployment/api-service
 ```
 
-For the frontend, always pass the API URL at build time:
+For the frontend, build from the repository root and configure the server-side `API_URL` in the deployment:
 
 ```bash
-DOCKER_BUILDKIT=0 docker build \
-  --build-arg NEXT_PUBLIC_API_URL=http://localhost:3001 \
-  -t frontend:v4 .
+DOCKER_BUILDKIT=0 docker build -t frontend:v4 frontend/dashboard
 ```
 
 ---

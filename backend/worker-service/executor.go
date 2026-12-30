@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"io"
 	"net/http"
 	"os"
@@ -11,7 +12,18 @@ import (
 	"time"
 )
 
-func executeJob(ctx context.Context, job Job) error {
+type jobExecutor struct {
+	policy *executionpolicy.Policy
+	client *http.Client
+}
+
+func newJobExecutor(policy *executionpolicy.Policy) *jobExecutor {
+	return &jobExecutor{policy: policy, client: policy.Client(0)}
+}
+func (e *jobExecutor) execute(ctx context.Context, job Job) error {
+	if err := e.policy.ValidateJob(job.Type, job.Payload, ""); err != nil {
+		return err
+	}
 	if job.TimeoutSeconds <= 0 || job.TimeoutSeconds > 3600 {
 		return fmt.Errorf("timeout_seconds must be between 1 and 3600")
 	}
@@ -34,11 +46,14 @@ func executeJob(ctx context.Context, job Job) error {
 		if job.ID != "" {
 			req.Header.Set("Idempotency-Key", job.ID)
 		}
-		response, err := http.DefaultClient.Do(req)
+		response, err := e.client.Do(req)
 		if err != nil {
-			return err
+			return executionpolicy.SafeHTTPError(err)
 		}
 		defer response.Body.Close()
+		if response.StatusCode >= 300 && response.StatusCode < 400 {
+			return executionpolicy.Denied("redirect_not_allowed")
+		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			return fmt.Errorf("http_call returned status %d", response.StatusCode)
 		}
@@ -53,6 +68,7 @@ func executeJob(ctx context.Context, job Job) error {
 		}
 		// Trusted deployments only: this is not a sandbox for untrusted code.
 		cmd := exec.CommandContext(ctx, "sh", "-c", payload.Command)
+		cmd.Env = []string{"PATH=/usr/local/bin:/usr/bin:/bin"}
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		return cmd.Run()
 	default:

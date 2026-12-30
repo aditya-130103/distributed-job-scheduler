@@ -19,6 +19,7 @@ interface User {
   csrf_token: string;
   platform_admin: boolean;
   email_verified: boolean;
+  execution_policy?: { shell_enabled: boolean; allowed_origins: string[] };
 }
 interface Team {
   id: string;

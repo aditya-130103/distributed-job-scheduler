@@ -138,7 +138,7 @@ Run `test/check.sh --integration` with disposable PostgreSQL/Redis settings from
 
 Dashboard checks: npm run lint and npm run build. Browser validation also needs a configured issuer and test memberships. These tests do not perform a hosted-provider rollout, real-data migration, or live Kubernetes deployment.
 
-Authentication does not sandbox shell execution or restrict HTTP/callback destinations. Those remain P0 before shared hosting. This change establishes who may access which jobs; it does not claim production load capacity, database HA, or complete execution isolation.
+Authentication does not sandbox shell execution or restrict HTTP/callback destinations by itself. The [execution policy](EXECUTION-POLICY.md) now disables shell by default and validates approved destinations at admission and connection time. Workload/network isolation remains P0 before shared hosting. This change establishes who may access which jobs; it does not claim production load capacity, database HA, or complete execution isolation.
 
 Validation on 2026-12-30: all four Go modules passed integration tests with the race detector and vet; dashboard lint, type checking, and production build passed. A real local Keycloak 26.4.7 + headless Chrome run passed login, application filtering, viewer write denial, operator submission/cancellation, direct links, slow team switching, and logout with no browser errors. CLI provisioning and fresh migration were exercised against isolated stores. Both Compose configurations validate; Kubernetes schema validation passed 26 standard resources (five custom resources skipped because their CRD schemas were unavailable). No live cluster rollout was performed.
 

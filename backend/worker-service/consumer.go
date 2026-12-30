@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
 	"github.com/jackc/pgx/v5/pgxpool"
 	redis "github.com/redis/go-redis/v9"
 )
@@ -90,6 +91,9 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 			return context.Cause(ownedCtx)
 		}
 		duration := time.Since(started)
+		if executionpolicy.IsViolation(execErr) {
+			logger.Warn("job.execution_blocked", "reason", executionpolicy.Reason(execErr))
+		}
 		if execErr != nil {
 			logger.Warn("job.execution_failed", "duration_ms", duration.Milliseconds(), "error", logError(execErr))
 		}
@@ -105,7 +109,7 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 		jobDurationSeconds.WithLabelValues(job.Type).Observe(time.Since(started).Seconds())
 		if execErr != nil {
 			jobsFailedTotal.WithLabelValues(job.Type).Inc()
-			if job.RetryCount < job.MaxRetries {
+			if job.RetryCount < job.MaxRetries && !executionpolicy.IsViolation(execErr) {
 				logger.Info("job.retry_scheduled", "next_attempt", job.RetryCount+1, "status", "pending", "outbox_committed", true)
 			} else {
 				logger.Warn("job.failed", "status", "failed", "duration_ms", duration.Milliseconds(), "dlq_outbox_committed", true)
@@ -130,8 +134,8 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 
 // Each slot reads only when its previous execution has finished. A read uses a
 // finite block so shutdown can stop admission while active slots drain.
-func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurrency int, lease leaseConfig) {
-	runner := &jobRunner{db: db, redis: redisClient, execute: executeJob, consumer: consumerName, lease: lease}
+func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurrency int, lease leaseConfig, execute func(context.Context, Job) error) {
+	runner := &jobRunner{db: db, redis: redisClient, execute: execute, consumer: consumerName, lease: lease}
 	var slots sync.WaitGroup
 	for i := 0; i < concurrency; i++ {
 		slots.Add(1)
