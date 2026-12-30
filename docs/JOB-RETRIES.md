@@ -1,6 +1,6 @@
 # Durable job retries
 
-Status: implemented and validated locally on 2026-12-30. This increment adds retry classification, delayed execution retries and persisted attempt history. Circuit breakers remain a separate decision after load measurements.
+Status: implemented and validated locally on 2026-12-30. This increment adds retry classification, delayed execution retries and persisted attempt history. Destination circuit breakers for jobs and callbacks are the agreed next increment and are not implemented yet; track their design and validation in [TODO](../TODO.md#next-increment--destination-circuit-breakers-s07s08s14).
 
 ## Problem and decisions
 

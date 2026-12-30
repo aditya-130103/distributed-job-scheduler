@@ -1,61 +1,116 @@
 # Distributed Job Scheduler — TODO
 
-## First milestone: durable publication and safe claims
+Updated 2026-12-30 against the implementation through 5e3ab4d. A checked item completes the action stated: configuring a manifest does not complete its live validation. Unchecked items remain open. The Brain improvement plan uses the same S01–S20 work areas and keeps historical findings separate from current checklists.
 
-Implemented design: [Architecture and job delivery](docs/ARCHITECTURE.md). Workers read Redis identifiers and claim specific PostgreSQL attempts; the dispatcher polls the outbox. See [tests and rollout](docs/DURABLE-DISPATCH.md).
+## Next increment — destination circuit breakers (S07/S08/S14)
 
-- [x] Add integration scenarios for Redis publication failure, transaction rollback, dispatcher restart, duplicate events, stale attempts, and cancellation races
-- [x] Commit job creation and an outbox event in one PostgreSQL transaction
-- [x] Add bounded, retryable outbox dispatch with safe multi-replica claims; allow API startup/submission during Redis outages
-- [x] Read authoritative job data and atomically claim the expected attempt before execution; enforce compatible cancellation/edit rules
-- [x] Persist retry/DLQ events with state changes and acknowledge only after the required durable transition succeeds
-- [x] Bound worker concurrency, enforce job deadlines, and drain active jobs during normal shutdown
-- [x] Add required-fixture CI checks and configure KEDA for unread lag
+Agreed next change; no circuit breaker is implemented yet. Start with the design and document the state transitions before code.
 
-## Next: execution recovery and operation
+- [ ] Define circuit identity for approved destinations, with separate job and callback traffic; classify outage signals and define cooldown, half-open probes and maximum deferral age
+- [ ] Coordinate state and expiring probe ownership across worker/notifier replicas; define behavior when the coordination store is unavailable
+- [ ] Persist deferred jobs/callbacks without consuming an execution/delivery attempt merely because a circuit is open; preserve cancellation, due times and publication obligations
+- [ ] Expose circuit state, deferral reasons and bounded metrics; test isolation between destinations, restart, concurrent probes, probe-owner crash and receiver recovery
+- [ ] Measure healthy/outage traffic and tune thresholds from the results
 
-Lifecycle logging and support visibility follow-ups: [Support logging](docs/SUPPORT-LOGGING.md).
+## Durable job lifecycle (S02–S05/S08)
 
-Implemented access boundary: [design](docs/TEAM-ACCESS-DESIGN.md) and [setup/upgrade](docs/TEAM-ACCESS.md).
+Designs: [architecture](docs/ARCHITECTURE.md), [Redis recovery](docs/REDIS-RECOVERY-DESIGN.md), [worker recovery](docs/WORKER-RECOVERY-DESIGN.md), [job retries](docs/JOB-RETRIES.md).
 
-- [x] Add team/application ownership, user memberships, application keys, and an explicit legacy-job migration
-- [x] Authenticate and scope every job/notification query and mutation; test cross-team and cross-application denial
-- [x] Add OIDC user sessions and team-role authorization with operator-managed membership provisioning
-- [x] Integrate login, team/application selectors, scoped summaries/pagination, and stale-request handling into the dashboard
-- [x] Test credential revocation and membership removal; document coordinated ownership migration and auth rollout
-- [x] Add administrator team onboarding and owner application/member/key management with atomic audit history
-- [x] Add one-time administrator bootstrap and last-owner protection, including concurrent-change tests
-- [x] Provide a persistent local platform with PostgreSQL-backed identity and no precreated employee accounts or teams
-- [ ] Add invitation/directory automation and pagination for bounded management lists when needed
-- [x] Enforce [execution policy](docs/EXECUTION-POLICY.md): default shell denial, approved HTTP/callback origins, DNS/IP validation at connection time, no redirects/proxies, and terminal policy failures
-- [x] Show available job types and approved destinations in the dashboard; validate API/worker/notifier restrictions with isolated receivers
-- [ ] Finish workload/network isolation before shared hosting; add per-application destination approvals when required
+- [x] Commit jobs and initial outbox events together; dispatch with bounded batches and safe multi-replica claims
+- [x] Permit acceptance during Redis outages; retry publication without consuming an execution retry
+- [x] Claim authoritative PostgreSQL attempts atomically; fence stale outcomes and arbitrate cancellation/edit races
+- [x] Commit retry/DLQ events with outcomes; acknowledge Redis only after the required durable transition
+- [x] Bound worker/notifier concurrency, enforce deadlines and drain active work during shutdown
+- [x] Persist publication receipts, inspect current pending deliveries fairly, repair lost/abandoned deliveries and restore consumer groups
+- [x] Renew execution leases and recover interrupted attempts through the outbox, including during Redis outages
+- [x] Validate duplicate/stale delivery, Redis loss, worker crash and pause/resume; use stable receiver idempotency keys
+- [x] Classify failures and persist backoff/jitter, bounded Retry-After, due times and atomic execution history; validate restart, early-delivery guards and rollback
+- [ ] Define explicit zero-retry creation semantics without breaking existing submission-idempotency contracts
+- [ ] Add authorized, auditable manual job replay with a defined execution generation; preserve original history
+- [ ] Define maximum total job age, including circuit deferrals
+- [ ] Define safe stream/outbox/job-attempt retention and cleanup of old pending-entry remnants/tombstones; add malformed-delivery quarantine
+- [ ] Add jitter to worker Redis-read error backoff; if trusted shell remains enabled, bound output and handle subprocess descendants
 
-- [x] Implement [delivery-aware reconciliation](docs/REDIS-RECOVERY-DESIGN.md): receipt/version metadata, fair reservations, bounded Redis checks, conditional same-attempt repair
-- [x] Restore consumer groups at 0 and recover abandoned deliveries only while PostgreSQL still says pending
-- [x] Test lost messages, healthy backlog, unknown state, concurrent inspections, claim/cancellation races, stale observations, and an actual disposable Redis restart
-- [x] Implement [per-execution leases, heartbeats, and fenced recovery](docs/WORKER-RECOVERY-DESIGN.md); commit interrupted-attempt retries through the outbox even while Redis is down
-- [x] Test worker crash and pause/resume during Redis outage; verify repeated HTTP calls use a stable receiver idempotency key
-- [x] Define/test receipt bootstrap for legacy published events; same event/attempt, normal worker duplicate guards
-- [ ] Define safe Redis/outbox retention and cleanup of old PEL remnants/tombstones
-- [x] [Durable completion/failure webhooks](docs/WEBHOOK-DELIVERY.md): atomic notification creation, bounded sends, persisted retries/attempts, crash recovery, inspection and exhausted-delivery replay
-- [ ] Sign webhooks, add per-destination limits and safe delivery-history retention; scoped replay and platform destination authorization are implemented
-- [x] Add [submission idempotency](docs/SUBMISSION-IDEMPOTENCY.md): application-scoped keys, immutable original fingerprints, database uniqueness, replay/current-state responses and conflicts
-- [x] Forward idempotency headers through the dashboard proxy and retain keys for unchanged form retries; test concurrency, rollback and authorization
-- [x] Add [durable job retries](docs/JOB-RETRIES.md): failure classification, backoff/jitter, bounded Retry-After, next due time, atomic attempt history and recovery integration
-- [x] Show retry timing and bounded execution history in the dashboard; test early-delivery guards, cancellation, rollback and scoped history
-- [ ] Define explicit zero-retry creation semantics without breaking existing submission-idempotency contracts; add controlled manual job replay
-- [ ] Evaluate a per-destination circuit breaker after measuring failures across many jobs
-- [ ] Test KEDA scale-up/down under load with bounded execution slots and recovery
-- [ ] Define workload and latency/recovery objectives; benchmark sustained load, bursts, and replica scaling before claiming heavy-load capacity
-- [x] Configure [persistent storage](docs/PERSISTENCE.md): Compose named volumes, PostgreSQL/Redis StatefulSets and retained PVCs, Redis AOF, store startup/readiness checks, and backup/cutover/restore instructions
-- [x] Validate disposable Compose store replacement, SIGKILL/recreation, down/up, and PostgreSQL dump/restore; validate Kubernetes resource schemas
-- [ ] Validate Kubernetes pod replacement reuses PVCs; test node-loss behavior and measure restore objectives
-- [ ] Automate off-host PostgreSQL backups and recurring restore drills; select production storage/HA strategy
-- [ ] Liveness and Readiness probes on all deployments
-- [ ] Namespace isolation — move all resources to a dedicated `job-scheduler` namespace
-- [ ] NetworkPolicy — restrict pod-to-pod traffic
-- [ ] SSE endpoint — upgrade 5s polling to server-sent events push
-- [ ] Ingress — expose `dashboard.scheduler.local` via nginx-ingress in kind
-- [ ] Retry job — needs `POST /jobs/{id}/retry` endpoint
-- [ ] scheduler-service — cron scheduling, priority queues, rate limiting, job dependency chains
+## Access, onboarding and isolation (S01)
+
+Designs: [team access](docs/TEAM-ACCESS-DESIGN.md), [onboarding](docs/PLATFORM-ONBOARDING.md), [execution policy](docs/EXECUTION-POLICY.md).
+
+- [x] Add team/application ownership, memberships, scoped application keys and explicit legacy-job mapping
+- [x] Authenticate and scope job/notification operations; validate cross-team/application denial, revocation and membership removal
+- [x] Integrate OIDC login, team/application selectors, role-aware actions and stale-request handling in the dashboard
+- [x] Add explicit administrator bootstrap, administrator-created teams, owner-managed applications/members/keys, last-owner protection and atomic audit
+- [x] Provide a persistent local Keycloak platform without seeded employees, teams or credentials
+- [x] Disable shell by default, enforce approved HTTP/callback origins and DNS/IP checks, and refuse redirects/proxies at admission and execution
+- [x] Show supported job types and approved origins in the dashboard; validate restrictions with isolated receivers
+- [ ] Finish workload/network isolation before shared hosting; isolate custom-code execution if that capability is added
+- [ ] Add invitation/directory automation, management-list pagination and platform-admin lifecycle UI when needed
+- [ ] Add per-application destination approvals when needed; current approval remains platform operator configuration
+
+## Callback delivery (S07)
+
+Design: [durable notifications](docs/WEBHOOK-DELIVERY.md).
+
+- [x] Atomically create completion/final-failure notifications; persist bounded callback attempts, retry times and fenced crash recovery
+- [x] Provide scoped delivery/history inspection and exhausted-callback replay without rerunning the job
+- [x] Enforce platform destination policy and stable notification IDs for receiver deduplication
+- [ ] Sign callbacks and define signing-secret rotation
+- [ ] Add per-destination traffic limits and safe delivery/attempt retention
+- [ ] Define cancellation-event semantics and add callback status/history/replay to the dashboard
+
+## Application contract and dashboard (S09–S13/S17)
+
+- [x] Add application-scoped submission idempotency, immutable original fingerprints and concurrent replay/conflict tests
+- [x] Forward idempotency keys through the dashboard proxy and preserve keys for unchanged form retries
+- [x] Provide scoped server-side cursor pagination, status filtering and summary queries
+- [x] Use the authenticated same-origin proxy; show durable attempt history, failure reasons and earliest retry times
+- [x] Document architecture, recovery, access, policy, migrations and the reproducible local platform
+- [ ] Add API versioning/OpenAPI and richer HTTP method/header/body contracts with validation
+- [ ] Add type/time filters and payload-light lists; measure pagination/summary query plans at realistic cardinality
+- [ ] Add a Go client and an example consuming application covering submit, execute and verified callback handling
+- [ ] Define registered-handler contracts and routing to compatible workers when custom handlers are needed
+- [ ] Improve domain/repository boundaries incrementally and configure hosted database TLS; module consolidation is a design choice
+- [ ] Add optional SSE updates after measuring the existing bounded polling
+
+## Observability, fairness and load (S14/S19/S20)
+
+Guide: [support logging](docs/SUPPORT-LOGGING.md).
+
+- [x] Add structured lifecycle logging and publication/recovery/lease metrics
+- [ ] Separate failed attempts, scheduled retries and terminal job outcomes in metrics
+- [ ] Measure active/available slots, execution duration, ready backlog/overdue age and callback backlog separately from intentionally scheduled waits
+- [ ] Add bounded destination/circuit metrics, alerting, centralized log retention and request/trace propagation
+- [ ] Define submission quotas, per-application concurrency/fairness and workload classes
+- [ ] Define workload and latency/recovery objectives; benchmark fixed-rate traffic, bursts, slow receivers and destination outages
+- [ ] Compare one/two/four workers, record resource limits and bottlenecks, and reconcile every accepted job after each experiment
+- [ ] Publish reproducible results before claiming heavy-load capacity
+
+## Deployment, storage and scaling (S06/S15)
+
+Guide: [persistence and recovery](docs/PERSISTENCE.md).
+
+- [x] Configure Compose named volumes, retained PostgreSQL/Redis PVCs, Redis AOF, store startup/readiness checks and backup/cutover/restore procedures
+- [x] Validate disposable Compose store replacement, crash/recreation, down/up and PostgreSQL dump/restore; validate Kubernetes resource schemas
+- [x] Configure KEDA for unread consumer-group lag and document one autoscaling owner
+- [x] Provide an ingress/TLS manifest; live ingress installation is tracked below
+- [ ] Add application startup/readiness/liveness probes and validate drain-aware termination
+- [ ] Move resources to a dedicated namespace and apply tested NetworkPolicies/security settings
+- [ ] Package local/hosted deployment configuration with release images and consistent migration procedures
+- [ ] Install and validate ingress/TLS, DNS and OIDC redirects in kind
+- [ ] Test KEDA scale-up/down, worker disruption and database pool limits at maximum replicas
+- [ ] Validate Kubernetes pod replacement reuses PVCs; exercise node loss and measure restore objectives
+- [ ] Automate off-host PostgreSQL backups and recurring restore drills; select the hosted storage/HA strategy
+
+## Release checks (S16)
+
+- [x] Run required PostgreSQL/Redis integration fixtures, race tests and vet in CI
+- [x] Run dashboard lint and production build in CI
+- [x] Validate auth, management, retry and recovery behavior with disposable runtime/browser scenarios
+- [ ] Automate repeatable container/browser fault scenarios as release checks
+- [ ] Add image builds and dependency/container checks to the release pipeline
+
+## Later scheduling features (S18/S19)
+
+- [ ] Schedule the first execution at a requested time; this is separate from implemented delayed retries
+- [ ] Add cron/time zones, misfire/overlap policy, pause/resume and unique occurrence IDs
+- [ ] Add priorities with starvation prevention and job dependencies when demanded by applications
+- [ ] Introduce a separate scheduler service only if scheduling needs an independent lifecycle or scaling boundary
