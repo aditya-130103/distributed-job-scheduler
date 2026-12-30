@@ -19,7 +19,7 @@ spec:
       containers:
         - name: redis
           image: redis:7-alpine
-          args: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", ""]
+          args: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "", "--maxmemory-policy", "noeviction"]
           ports:
             - containerPort: 6379
           volumeMounts:

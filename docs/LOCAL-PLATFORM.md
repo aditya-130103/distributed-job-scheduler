@@ -23,6 +23,10 @@ The initialization command generates only infrastructure secrets in ignored `.lo
 
 Ports differ from the earlier temporary demos so they can coexist. Stores have no host port bindings. API metrics are internal on 9090; worker/notifier metrics are internal on 9091.
 
+## Upgrade stream maintenance
+
+For an existing installation upgrading stream maintenance, apply migration 000013 before restarting updated workers. See [cleanup rollout and settings](STREAM-CLEANUP.md). The migration adds diagnostic metadata only; Redis entries become eligible according to retention and consumer progress. Keep the existing volumes and infrastructure secrets.
+
 ## First installation: establish the administrator
 
 An installation needs one trusted operator before it can administer itself. This is an explicit, one-time bootstrap, not automatic promotion of the first person to visit the site.

@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -43,29 +43,41 @@ func getString(values map[string]interface{}, key string) string {
 
 func parseDelivery(values map[string]interface{}) (string, int, error) {
 	if version := getString(values, "schema_version"); version != "" && version != "1" {
-		return "", 0, fmt.Errorf("unsupported delivery schema %q", version)
+		return "", 0, errors.New("unsupported_schema")
 	}
 	id := getString(values, "id")
 	if id == "" {
-		return "", 0, fmt.Errorf("delivery has no job id")
+		return "", 0, errors.New("missing_job_id")
+	}
+	if !validDeliveryUUID(id) {
+		return "", 0, errors.New("invalid_job_id")
 	}
 	attemptText := getString(values, "attempt")
 	if attemptText == "" {
 		attemptText = getString(values, "retry_count")
 	} // legacy snapshots
-	attempt, err := strconv.Atoi(attemptText)
+	attempt, err := strconv.ParseInt(attemptText, 10, 32)
 	if err != nil || attempt < 0 {
-		return "", 0, fmt.Errorf("invalid delivery attempt %q", attemptText)
+		return "", 0, errors.New("invalid_attempt")
 	}
-	return id, attempt, nil
+	return id, int(attempt), nil
 }
 
 func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMessage) error {
-	logger := slog.With("message_id", message.ID, "event_id", getString(message.Values, "event_id"), "consumer", runner.consumer)
+	logger := slog.With("message_id", message.ID, "consumer", runner.consumer)
+	if eventID := getString(message.Values, "event_id"); validDeliveryUUID(eventID) {
+		logger = logger.With("event_id", eventID)
+	}
 	id, attempt, err := parseDelivery(message.Values)
 	if err != nil {
-		logger.Warn("delivery.invalid", "error", logError(err), "acknowledged", false)
-		return err
+		quarantineCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		if quarantineErr := quarantineDelivery(quarantineCtx, runner.db, runner.redis, "jobs", message, err.Error(), 0); quarantineErr != nil {
+			streamMaintenanceEvents.WithLabelValues("jobs", "error").Inc()
+			logger.Error("delivery.quarantine_failed", "reason", err.Error(), "error", logError(quarantineErr), "acknowledged", false)
+			return quarantineErr
+		}
+		return nil
 	}
 	logger = logger.With("job_id", id, "attempt", attempt)
 	claimCtx, cancel := context.WithTimeout(ctx, 5*time.Second)

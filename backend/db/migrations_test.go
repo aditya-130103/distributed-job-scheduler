@@ -199,4 +199,23 @@ func TestOutboxMigration(t *testing.T) {
 			t.Errorf("ownership constraint accepted %s", statement)
 		}
 	}
+	// Quarantine is additive; rollback/reapply must leave durable jobs intact.
+	if _, err := conn.ExecContext(ctx, `INSERT INTO stream_quarantine(stream,message_id,fingerprint,reason,field_count)
+ VALUES('jobs','1000-0',repeat('0',40),'invalid_job_id',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := migration.Migrate(12); err != nil {
+		t.Fatal(err)
+	}
+	var absent bool
+	if err := conn.QueryRowContext(ctx, "SELECT to_regclass('stream_quarantine') IS NULL").Scan(&absent); err != nil || !absent {
+		t.Fatalf("quarantine rollback: %v %v", absent, err)
+	}
+	if err := applyMigrations(migration); err != nil {
+		t.Fatal(err)
+	}
+	var preserved bool
+	if err := conn.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM jobs WHERE id=$1)", jobID).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("job lost during quarantine migration: %v %v", preserved, err)
+	}
 }

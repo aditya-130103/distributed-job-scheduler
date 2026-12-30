@@ -127,7 +127,7 @@ Finishing a normal inspection also compares its token and publication snapshot b
 
 For an abandoned delivery still pending in PostgreSQL, commit the repair first. Then a small Lua script atomically verifies the old entry's identity and current PEL idle time before XACK. This reuses the outbox instead of adding a second execution path through XAUTOCLAIM. Cleanup failure cannot undo the committed replacement obligation.
 
-Cleanup is best effort: a crash after repair but before ACK can leave old tracking. Missing-entry tombstones cannot be verified by identity and remain untouched. Malformed messages, terminal-job remnants, and safe history retention need a separate policy.
+Cleanup here is best effort: a crash after repair but before ACK can leave old tracking. The separate [worker maintenance loop](STREAM-CLEANUP.md) handles old terminal remnants and malformed deliveries. It records missing-body observations before atomically confirming absence and acknowledging stale tracking. Job/outbox history remains intact for reconciliation; this inspector still does not acknowledge missing bodies itself.
 
 Workers handle NOGROUP at runtime and retry reads with a one-second delay. Groups are recreated at **0**, since starting at the latest ID could skip retained work. This can replay history; worker terminal/attempt guards prevent rerunning ineligible executions, but replay still costs reads and database checks.
 
@@ -153,7 +153,7 @@ API /metrics exposes delivery_inspections_total by bounded outcome and delivery_
 
 delivery.rearmed logs job/event/attempt/publication version/receipt/reason. Healthy per-event inspection logs are DEBUG. delivery.inspection_degraded reports errors; delivery.old_ack_failed reports cleanup failure after committed repair. Existing outbox logs show republication. No payload is logged. See [support logging](SUPPORT-LOGGING.md).
 
-Pending-age/recovery-latency dashboards, repeated-redelivery alerts, load benchmarks, persistence/restore testing, and safe retention remain operational work. Existing unpublished-outbox gauges do not show all waiting jobs.
+Pending-age/recovery-latency dashboards, repeated-redelivery alerts, load benchmarks, hosted persistence/restore testing, and PostgreSQL history retention remain operational work. Existing unpublished-outbox gauges do not show all waiting jobs.
 
 ## 7. Validation and limits
 

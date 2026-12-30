@@ -39,8 +39,10 @@ var jobExecutionDuration = prometheus.NewHistogramVec(
 )
 
 var circuitEvents = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "job_circuit_events_total", Help: "Committed circuit admission, deferral and observation outcomes."}, []string{"outcome"})
+var streamMaintenanceEvents = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "stream_maintenance_events_total", Help: "Observed quarantine, acknowledgement, deletion, skip and error outcomes from bounded stream maintenance."}, []string{"stream", "outcome"})
 
 func initMetrics() {
+	prometheus.MustRegister(streamMaintenanceEvents)
 	for _, kind := range []string{"noop", "http_call", "shell", "other"} {
 		for _, outcome := range []string{"completed", "failed", "interrupted"} {
 			jobAttemptOutcomes.WithLabelValues(kind, outcome)

@@ -18,7 +18,7 @@ services:
       PGDATA: /var/lib/postgresql/data/pgdata
   redis:
     image: redis:7-alpine
-    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", ""]
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "", "--maxmemory-policy", "noeviction"]
     volumes:
       - redis-data:/data
     ports:
@@ -84,6 +84,11 @@ services:
       DB_PORT: ${DB_PORT}
       REDIS_HOST: redis
       REDIS_PORT: ${REDIS_PORT}
+      STREAM_CLEANUP_INTERVAL_SECONDS: "${STREAM_CLEANUP_INTERVAL_SECONDS:-1}"
+      STREAM_CLEANUP_BATCH_SIZE: "${STREAM_CLEANUP_BATCH_SIZE:-128}"
+      STREAM_RETENTION_SECONDS: "${STREAM_RETENTION_SECONDS:-86400}"
+      DLQ_RETENTION_SECONDS: "${DLQ_RETENTION_SECONDS:-604800}"
+      STREAM_PENDING_GRACE_SECONDS: "${STREAM_PENDING_GRACE_SECONDS:-60}"
       WORKER_LEASE_SECONDS: ${WORKER_LEASE_SECONDS:-30}
     depends_on:
       postgres:

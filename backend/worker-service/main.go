@@ -30,6 +30,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	cleanup, err := loadStreamCleanupConfig()
+	if err != nil {
+		log.Fatal(err)
+	}
 	concurrency := 8
 	if value := os.Getenv("WORKER_CONCURRENCY"); value != "" {
 		concurrency, err = strconv.Atoi(value)
@@ -46,6 +50,13 @@ func main() {
 	slog.Info("execution.policy_loaded", "shell_enabled", policy.ShellAllowed(), "approved_origins", len(policy.Origins()))
 	initDB()
 	defer db.Close()
+	setupDBCtx, stopDBCheck := context.WithTimeout(context.Background(), 5*time.Second)
+	var quarantineReady bool
+	err = db.QueryRow(setupDBCtx, "SELECT to_regclass('stream_quarantine') IS NOT NULL").Scan(&quarantineReady)
+	stopDBCheck()
+	if err != nil || !quarantineReady {
+		log.Fatal("apply stream quarantine migration 000013 before starting workers")
+	}
 	initRedis()
 	defer redisClient.Close()
 	initMetrics()
@@ -60,6 +71,12 @@ func main() {
 	defer stopFetch()
 	workCtx, stopWork := context.WithCancel(context.Background())
 	defer stopWork()
+	maintenanceDone := make(chan struct{})
+	go func() {
+		defer close(maintenanceDone)
+		(&streamMaintainer{db: db, redis: redisClient, config: cleanup}).run(fetchCtx)
+	}()
+	slog.Info("stream.maintenance_started", "batch", cleanup.Batch, "interval_seconds", cleanup.Interval.Seconds(), "retention_seconds", cleanup.Retention.Seconds(), "dlq_retention_seconds", cleanup.DLQRetention.Seconds(), "pending_grace_seconds", cleanup.PendingGrace.Seconds())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -82,4 +99,5 @@ func main() {
 		case <-time.After(2 * time.Second):
 		}
 	}
+	<-maintenanceDone
 }

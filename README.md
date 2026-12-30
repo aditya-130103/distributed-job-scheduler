@@ -85,6 +85,7 @@ The original make up / make frontend developer setup remains available for separ
 | [Team access and authentication plan](docs/TEAM-ACCESS-DESIGN.md) | Implemented ownership, OIDC login, application keys, scoped dashboard, and staged rollout; [operations guide](docs/TEAM-ACCESS.md) |
 | [Destination circuit breakers](docs/CIRCUIT-BREAKERS.md) | Shared job/callback circuits, durable deferral, fenced probes and rollout |
 | [Lifecycle metrics](docs/LIFECYCLE-METRICS.md) | Attempt versus terminal outcomes, execution timing and dashboard meaning |
+| [Stream cleanup](docs/STREAM-CLEANUP.md) | Bounded Redis retention, consumer-group protection and durable malformed-delivery quarantine |
 | [Durable job retries](docs/JOB-RETRIES.md) | Failure classification, backoff/jitter, due-time guards, attempt history and coordinated rollout |
 | [Submission idempotency](docs/SUBMISSION-IDEMPOTENCY.md) | Application-scoped keys, concurrent submissions, replay/conflict rules, migration and client usage |
 | [Execution policy](docs/EXECUTION-POLICY.md) | Default shell denial, approved HTTP/callback destinations, checked DNS/IP connections, configuration and failure behavior |
@@ -496,6 +497,7 @@ Each Go service exposes metrics internally: API on 9090, worker/notifier on 9091
 | `job_retries_scheduled_total` | worker-service / api-service | Committed execution retries by job type |
 | `job_outcomes_total` | worker-service / api-service | Committed terminal completed, failed or cancelled jobs by type |
 | `job_execution_duration_seconds` | worker-service | Returned executor-call duration, excluding database and queue operations |
+| `stream_maintenance_events_total` | worker-service | Quarantine, acknowledgement, deletion, skip and error outcomes by stream |
 | `http_request_duration_seconds` | api-service | Histogram by method/path/status |
 
 ServiceMonitor resources in `k8s/prometheus/` configure scraping. The `release: prometheus` label on each ServiceMonitor matches the default kube-prometheus-stack selector.

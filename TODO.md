@@ -30,7 +30,8 @@ Designs: [architecture](docs/ARCHITECTURE.md), [Redis recovery](docs/REDIS-RECOV
 - [ ] Add authorized, auditable manual job replay with a defined execution generation; preserve original history
 - [x] Bound circuit waiting to one hour since first deferral per job/callback replay
 - [ ] Define a general maximum total job age beyond circuit waiting
-- [ ] Define safe stream/outbox/job-attempt retention and cleanup of old pending-entry remnants/tombstones; add malformed-delivery quarantine
+- [x] Add bounded Redis stream retention, stale terminal tracking cleanup, missing-body handling and durable malformed-delivery quarantine; preserve outstanding work and other groups
+- [ ] Define PostgreSQL outbox/job-attempt/quarantine retention and archive policy; measure cleanup throughput and protected-backlog growth
 - [ ] Add jitter to worker Redis-read error backoff; if trusted shell remains enabled, bound output and handle subprocess descendants
 
 ## Access, onboarding and isolation (S01)

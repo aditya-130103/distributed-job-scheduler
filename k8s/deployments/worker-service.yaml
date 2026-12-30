@@ -62,6 +62,31 @@ spec:
                 configMapKeyRef:
                   name: app-config
                   key: REDIS_PORT
+            - name: STREAM_CLEANUP_INTERVAL_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: STREAM_CLEANUP_INTERVAL_SECONDS
+            - name: STREAM_CLEANUP_BATCH_SIZE
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: STREAM_CLEANUP_BATCH_SIZE
+            - name: STREAM_RETENTION_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: STREAM_RETENTION_SECONDS
+            - name: DLQ_RETENTION_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: DLQ_RETENTION_SECONDS
+            - name: STREAM_PENDING_GRACE_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: app-config
+                  key: STREAM_PENDING_GRACE_SECONDS
           resources:
             requests:
               cpu: 100m
