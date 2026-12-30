@@ -117,6 +117,10 @@ func TestPlatformManagement(t *testing.T) {
 	call(owner, "PATCH", base+"/applications/"+app, `{"enabled":true}`, 204)
 	call(owner, "DELETE", keyPath+"/"+key.ID, "", 204)
 	keyRequest("GET", "/jobs", "", 401)
+	call(owner, "DELETE", base+"/members/"+viewer.id, "", 204)
+	call(viewer, "GET", base+"/audit", "", 404)
+	call(admin, "GET", base+"/audit", "", 404)
+	// Display labels also work for removed members and revoked keys.
 	history := call(owner, "GET", base+"/audit", "", 200)
 	for _, action := range []string{"team.created", "application.created", "member.changed", "key.created", "key.revoked"} {
 		if !strings.Contains(history.Body.String(), action) {
@@ -125,6 +129,49 @@ func TestPlatformManagement(t *testing.T) {
 	}
 	if strings.Contains(history.Body.String(), secret) {
 		t.Fatal("audit leaked key secret")
+	}
+	var events []struct {
+		Action          string
+		ActorEmail      string `json:"actor_email"`
+		MemberName      string `json:"member_name"`
+		ApplicationName string `json:"application_name"`
+		KeyName         string `json:"key_name"`
+	}
+	if err := json.Unmarshal(history.Body.Bytes(), &events); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, event := range events {
+		seen[event.Action] = true
+		switch event.Action {
+		case "team.created":
+			if event.MemberName != "owner" || event.ActorEmail != "admin@example.test" {
+				t.Fatalf("team owner label: %+v", event)
+			}
+		case "member.changed", "member.removed":
+			if event.MemberName != "viewer" {
+				t.Fatalf("historical member label: %+v", event)
+			}
+		case "application.created", "application.state_changed":
+			if event.ApplicationName != "Billing" {
+				t.Fatalf("application label: %+v", event)
+			}
+		case "key.created", "key.revoked":
+			if event.ApplicationName != "Billing" || event.KeyName != "Production client" {
+				t.Fatalf("key label: %+v", event)
+			}
+		}
+	}
+	if !seen["member.removed"] || !seen["key.revoked"] {
+		t.Fatal("missing historical access changes")
+	}
+	// Even an inconsistent legacy record cannot resolve another team's key.
+	foreignKey, _ := accessKey(t, pool, foreignApp)
+	execAccess(t, pool, "UPDATE api_keys SET name='Foreign secret client' WHERE id=$1", foreignKey)
+	execAccess(t, pool, "INSERT INTO access_audit(team_id,actor_user_id,action,resource_id) VALUES($1,$2,'key.revoked',$3)", team, owner.id, foreignKey)
+	history = call(owner, "GET", base+"/audit", "", 200)
+	if strings.Contains(history.Body.String(), "Foreign secret client") {
+		t.Fatal("cross-team key label leaked")
 	}
 	// A management mutation rolls back if its audit record cannot be committed.
 	execAccess(t, pool, "ALTER TABLE access_audit ADD CONSTRAINT reject_test_audit CHECK(action<>'application.created') NOT VALID")

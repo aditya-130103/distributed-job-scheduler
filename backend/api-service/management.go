@@ -396,7 +396,25 @@ func revokeKeyHandler(w http.ResponseWriter, r *http.Request) {
 }
 func auditHandler(w http.ResponseWriter, r *http.Request) {
 	management(w, r, false, func(ctx context.Context, tx pgx.Tx, p principal) (int, any, error) {
-		result, err := managementRows(ctx, tx, "SELECT jsonb_build_object('id',a.id,'actor_name',u.name,'actor_user_id',u.id,'action',a.action,'resource_id',a.resource_id,'details',a.details,'created_at',a.created_at) FROM access_audit a JOIN users u ON u.id=a.actor_user_id WHERE a.team_id=$1 ORDER BY a.created_at DESC,a.id DESC LIMIT 100", r.PathValue("team_id"))
+		// Resolve display labels for old events without modifying their recorded
+		// details. Names are current directory labels; stored event names take
+		// precedence in the UI. Application/key lookups remain within this team.
+		result, err := managementRows(ctx, tx, `WITH recent AS (
+ SELECT * FROM access_audit WHERE team_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100
+) SELECT jsonb_build_object(
+ 'id',a.id,'actor_name',u.name,'actor_email',u.email,'actor_user_id',u.id,
+ 'action',a.action,'resource_id',a.resource_id,'details',a.details,'created_at',a.created_at,
+ 'member_name',COALESCE(NULLIF(person.name,''),person.email),
+ 'application_name',app.name,'key_name',CASE WHEN app.id IS NOT NULL THEN k.name END
+) FROM recent a JOIN users u ON u.id=a.actor_user_id
+LEFT JOIN users person ON person.oidc_issuer=u.oidc_issuer AND person.id=CASE
+ WHEN a.action IN ('member.changed','member.removed','team.first_owner_assigned') THEN a.resource_id
+ WHEN a.action='team.created' THEN (a.details->>'owner_user_id')::uuid END
+LEFT JOIN api_keys k ON k.id=a.resource_id AND a.action IN ('key.created','key.revoked')
+LEFT JOIN applications app ON app.team_id=a.team_id AND app.id=CASE
+ WHEN a.action IN ('application.created','application.state_changed') THEN a.resource_id
+ WHEN a.action IN ('key.created','key.revoked') THEN k.application_id END
+ORDER BY a.created_at DESC,a.id DESC`, r.PathValue("team_id"))
 		return 200, result, err
 	})
 }

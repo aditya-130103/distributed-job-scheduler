@@ -54,6 +54,14 @@ Initial scope uses existing-identity membership assignment. Automated employee-d
 
 Management endpoints require a human session, current administrator/owner capability and existing CSRF/Origin checks. Authenticate and authorize again inside management transactions. API keys cannot administer themselves or mint other keys. Bound directory, audit, team, member and key responses. Validate identifiers/names, use parameterized SQL and return consistent foreign-resource errors.
 
+## Reading access history
+
+Team Settings → Access history shows a sentence for each change, with the actor, affected team/member/application/key, category and local timestamp. Role changes show the previous and new roles. For example: **rohaw indo created the Billing team**, followed by its first owner's name.
+
+The **Technical details** disclosure keeps the event ID, actor ID, resource ID, action code and original recorded fields available for investigation. Raw JSON and UUIDs do not dominate the default view. Loading, unavailable and empty states are distinct.
+
+The API resolves missing member/application/key names for existing records without rewriting the audit table. Stored event names take precedence; names resolved from directory/application records are current display labels, not historical name snapshots. Removed members and revoked keys can still be identified. Application and key lookups are scoped to the audited team; ownership checks, the newest-100 limit and secret exclusion still apply. No schema migration is needed for this presentation change.
+
 ## Reproducible local operation
 
 Replace the temporary native-process setup with a repository-owned container profile: API, workers, notifier, dashboard, PostgreSQL, Redis and Keycloak. The dashboard proxies browser API requests to Go. Keep data in named volumes. Keycloak uses PostgreSQL instead of its embedded development database. Environment secrets stay in ignored runtime files or mounted secrets and are not checked into source.

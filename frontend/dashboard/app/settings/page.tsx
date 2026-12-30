@@ -4,6 +4,7 @@ import { apiFetch } from "../lib/api";
 import { useAccess } from "../components/AccessProvider";
 import Navbar from "../components/Navbar";
 import PersonPicker, { Person } from "../components/PersonPicker";
+import AuditHistory, { AuditEvent } from "../components/AuditHistory";
 type Role = "viewer" | "operator" | "owner";
 interface Member extends Person {
   role: Role;
@@ -16,20 +17,14 @@ interface Key {
   expires_at: string;
   revoked_at: string | null;
 }
-interface Audit {
-  id: string;
-  actor_name: string;
-  action: string;
-  resource_id: string;
-  created_at: string;
-  details: Record<string, unknown>;
-}
 export default function SettingsPage() {
   const { scope, team, applications, canManage, refreshAccess } = useAccess();
   const base = `/teams/${scope.teamID}`;
   const [tab, setTab] = useState("applications");
   const [members, setMembers] = useState<Member[]>([]);
-  const [audit, setAudit] = useState<Audit[]>([]);
+  const [audit, setAudit] = useState<AuditEvent[]>([]);
+  const [auditLoading, setAuditLoading] = useState(true);
+  const [auditError, setAuditError] = useState(false);
   const [keys, setKeys] = useState<Key[]>([]);
   const [appID, setAppID] = useState("");
   const [name, setName] = useState("");
@@ -61,16 +56,23 @@ export default function SettingsPage() {
     if (!canManage) return;
     Promise.all([
       apiFetch<Member[]>(base + "/members", { signal: c.signal }),
-      apiFetch<Audit[]>(base + "/audit", { signal: c.signal }),
+      apiFetch<AuditEvent[]>(base + "/audit", { signal: c.signal }),
     ])
       .then(([m, a]) => {
         if (!c.signal.aborted) {
           setMembers(m);
           setAudit(a);
+          setAuditError(false);
         }
       })
       .catch((e) => {
-        if (!c.signal.aborted) setError(e.message);
+        if (!c.signal.aborted) {
+          setError(e.message);
+          setAuditError(true);
+        }
+      })
+      .finally(() => {
+        if (!c.signal.aborted) setAuditLoading(false);
       });
     return () => c.abort();
   }, [base, canManage]);
@@ -105,11 +107,12 @@ export default function SettingsPage() {
       await refreshAccess();
       const [m, a] = await Promise.all([
         apiFetch<Member[]>(base + "/members"),
-        apiFetch<Audit[]>(base + "/audit"),
+        apiFetch<AuditEvent[]>(base + "/audit"),
       ]);
       if (!alive.current || version !== revision.current) return;
       setMembers(m);
       setAudit(a);
+      setAuditError(false);
       if (appID) {
         const k = await apiFetch<Key[]>(`${base}/applications/${appID}/keys`);
         if (alive.current && version === revision.current) setKeys(k);
@@ -135,10 +138,11 @@ export default function SettingsPage() {
         subtitle="Manage applications, access and credentials"
       />
       <main className="p-6 space-y-5 max-w-6xl w-full">
-        <div className="flex gap-2">
+        <nav aria-label="Team settings" className="flex flex-wrap gap-2">
           {["applications", "members", "keys", "audit"].map((item) => (
             <button
               key={item}
+              aria-pressed={tab === item}
               disabled={busy}
               onClick={() => {
                 revision.current++;
@@ -148,12 +152,14 @@ export default function SettingsPage() {
                 setNotice("");
                 setError("");
               }}
-              className={`px-4 py-2 rounded-lg capitalize ${tab === item ? "bg-indigo-600 text-white" : "bg-white border"}`}
+              className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${tab === item ? "border-indigo-600 bg-indigo-600 text-white" : "border-[#E5E7EB] bg-white text-gray-600 hover:bg-gray-50"}`}
             >
-              {item}
+              {item === "audit"
+                ? "Access history"
+                : item[0].toUpperCase() + item.slice(1)}
             </button>
           ))}
-        </div>
+        </nav>
         {error && (
           <p role="alert" className="bg-red-50 text-red-700 rounded-lg p-3">
             {error}
@@ -510,30 +516,12 @@ export default function SettingsPage() {
           </section>
         )}
         {tab === "audit" && (
-          <section className="bg-white border rounded-xl p-5">
-            <h2 className="font-semibold text-lg mb-4">Access history</h2>
-            <p className="text-sm text-gray-500 mb-4">
-              Latest 100 administrative events. Key secrets and login tokens are
-              never included.
-            </p>
-            <div className="divide-y">
-              {audit.map((event) => (
-                <div key={event.id} className="py-3">
-                  <p>
-                    <strong>{event.actor_name || "Platform user"}</strong> ·{" "}
-                    {event.action.replaceAll(".", " ").replaceAll("_", " ")}
-                  </p>
-                  <p className="text-xs text-gray-500">
-                    {new Date(event.created_at).toLocaleString()} · Resource{" "}
-                    {event.resource_id}
-                  </p>
-                  <pre className="text-xs whitespace-pre-wrap mt-1">
-                    {JSON.stringify(event.details)}
-                  </pre>
-                </div>
-              ))}
-            </div>
-          </section>
+          <AuditHistory
+            events={audit}
+            teamName={team?.name ?? "this"}
+            loading={auditLoading}
+            unavailable={auditError}
+          />
         )}
       </main>
     </>
