@@ -73,7 +73,9 @@ services:
     <<: *runtime
     restart: "no"
     image: scheduler-migrate:local
-    build: ./backend/db
+    build:
+      context: ./backend
+      dockerfile: db/Dockerfile
     environment:
       <<: *db
     depends_on:

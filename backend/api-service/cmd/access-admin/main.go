@@ -8,11 +8,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"net"
-	"net/url"
 	"os"
 	"time"
 
+	"github.com/aditya-130103/distributed-job-scheduler/backend/storeconfig"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -42,19 +41,18 @@ func run() error {
 	if err := f.Parse(os.Args[2:]); err != nil {
 		return err
 	}
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		for _, v := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME"} {
-			if os.Getenv(v) == "" {
-				return fmt.Errorf("%s or DATABASE_URL is required", v)
-			}
-		}
-		u := url.URL{Scheme: "postgres", Host: net.JoinHostPort(os.Getenv("DB_HOST"), os.Getenv("DB_PORT")), User: url.UserPassword(os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD")), Path: "/" + os.Getenv("DB_NAME"), RawQuery: "sslmode=disable"}
-		dbURL = u.String()
+	dbURL, _, err := storeconfig.Database(1)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dbURL)
+	cfg, err := pgxpool.ParseConfig(dbURL)
+	if err != nil {
+		return fmt.Errorf("invalid database configuration")
+	}
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("invalid database configuration")
 	}

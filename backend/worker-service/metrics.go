@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/prometheus/client_golang/prometheus"
+	"sync/atomic"
 )
 
 // Keep these names, help text and labels aligned with API recovery metrics.
@@ -37,6 +38,7 @@ var circuitEvents = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "job_c
 var streamMaintenanceEvents = prometheus.NewCounterVec(prometheus.CounterOpts{Name: "stream_maintenance_events_total", Help: "Observed quarantine, acknowledgement, deletion, skip and error outcomes from bounded stream maintenance."}, []string{"stream", "outcome"})
 
 func initMetrics() {
+	registerSlots()
 	prometheus.MustRegister(streamMaintenanceEvents)
 	for _, kind := range []string{"noop", "http_call", "shell", "other"} {
 		for _, outcome := range []string{"completed", "failed", "interrupted"} {
@@ -56,3 +58,11 @@ func initMetrics() {
 var executionLeaseRenewals = prometheus.NewCounter(prometheus.CounterOpts{Name: "execution_lease_renewals_total", Help: "Confirmed execution lease renewals."})
 var executionLeaseRenewalFailures = prometheus.NewCounter(prometheus.CounterOpts{Name: "execution_lease_renewal_failures_total", Help: "Failed or uncertain execution lease renewals."})
 var executionLeaseLosses = prometheus.NewCounter(prometheus.CounterOpts{Name: "execution_lease_losses_total", Help: "Executions cancelled because lease ownership could not be maintained."})
+
+var busySlots atomic.Int32
+var totalSlots atomic.Int32
+
+func registerSlots() {
+	prometheus.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "worker_busy_slots", Help: "Occupied processing slots, including outcome persistence."}, func() float64 { return float64(busySlots.Load()) }))
+	prometheus.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "worker_available_slots", Help: "Configured slots minus occupied processing slots."}, func() float64 { return float64(totalSlots.Load() - busySlots.Load()) }))
+}

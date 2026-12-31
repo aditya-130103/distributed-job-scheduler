@@ -64,6 +64,7 @@ func main() {
 	initRedis(signalCtx)
 	defer redisClient.Close()
 	initMetrics()
+	registerPoolMetrics(db)
 	setupCtx, stop := context.WithTimeout(signalCtx, 5*time.Second)
 	err = ensureConsumerGroup(setupCtx)
 	stop()

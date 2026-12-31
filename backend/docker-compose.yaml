@@ -25,7 +25,8 @@ services:
       - "127.0.0.1:6379:6379"
   db:
     build:
-      context: ./db
+      context: .
+      dockerfile: db/Dockerfile
     environment:
       MIGRATION_TARGET: ${MIGRATION_TARGET:-}
       DB_USER: ${DB_USER}

@@ -27,7 +27,8 @@ services:
 
   db:
     build:
-      context: ./backend/db
+      context: ./backend
+      dockerfile: db/Dockerfile
     environment:
       MIGRATION_TARGET: ${MIGRATION_TARGET:-}
       DB_USER: ${DB_USER}

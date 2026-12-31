@@ -1,8 +1,8 @@
 package main
 
 import (
-	"fmt"
-	"os"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/storeconfig"
+	"log"
 	"time"
 
 	redis "github.com/redis/go-redis/v9"
@@ -11,10 +11,13 @@ import (
 var redisClient *redis.Client
 
 func initRedis() {
-	redisHost := os.Getenv("REDIS_HOST")
-	redisPort := os.Getenv("REDIS_PORT")
+	cfg, err := storeconfig.Redis(16)
+	if err != nil {
+		log.Fatal(err)
+	}
+
 	redisClient = redis.NewClient(&redis.Options{
-		Addr:        fmt.Sprintf("%s:%s", redisHost, redisPort),
+		Addr: cfg.Address, Username: cfg.Username, Password: cfg.Password, TLSConfig: cfg.TLS, PoolSize: cfg.PoolSize, PoolTimeout: time.Second,
 		DialTimeout: 2 * time.Second, ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second,
 		ContextTimeoutEnabled: true, MaxRetries: -1,
 	})

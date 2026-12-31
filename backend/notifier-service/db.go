@@ -3,27 +3,22 @@ package main
 import (
 	"context"
 	"errors"
-	"net"
-	"net/url"
-	"os"
 	"time"
 
+	"github.com/aditya-130103/distributed-job-scheduler/backend/storeconfig"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func connectDB(parent context.Context, connections int) (*pgxpool.Pool, error) {
-	for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME"} {
-		if os.Getenv(key) == "" {
-			return nil, errors.New(key + " is required")
-		}
+	address, limit, err := storeconfig.Database(connections)
+	if err != nil {
+		return nil, err
 	}
-	u := url.URL{Scheme: "postgres", User: url.UserPassword(os.Getenv("DB_USER"), os.Getenv("DB_PASSWORD")),
-		Host: net.JoinHostPort(os.Getenv("DB_HOST"), os.Getenv("DB_PORT")), Path: "/" + os.Getenv("DB_NAME"), RawQuery: "sslmode=disable"}
-	cfg, err := pgxpool.ParseConfig(u.String())
+	cfg, err := pgxpool.ParseConfig(address)
 	if err != nil {
 		return nil, errors.New("invalid database configuration")
 	}
-	cfg.MaxConns = int32(connections)
+	cfg.MaxConns = int32(limit)
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()

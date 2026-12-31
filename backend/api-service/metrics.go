@@ -35,6 +35,7 @@ var outboxOldestAge = prometheus.NewGauge(prometheus.GaugeOpts{
 })
 
 func initMetrics() {
+	prometheus.MustRegister(readyJobs, oldestReadyJob, waitingJobs, runningJobs, readyCallbacks, oldestReadyCallback, snapshotTimestamp, snapshotErrors)
 	for _, kind := range []string{"noop", "http_call", "shell", "other"} {
 		for _, outcome := range []string{"completed", "failed", "interrupted"} {
 			jobAttemptOutcomes.WithLabelValues(kind, outcome)

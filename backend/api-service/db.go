@@ -2,39 +2,34 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/storeconfig"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"log"
 	"log/slog"
-	"os"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var db *pgxpool.Pool
 
 func initDB(parent context.Context) {
+	address, limit, err := storeconfig.Database(8)
+	if err != nil {
+		log.Fatal(err)
+	}
+	cfg, err := pgxpool.ParseConfig(address)
+	if err != nil {
+		log.Fatal("invalid database configuration")
+	}
+	cfg.MaxConns = int32(limit)
+	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-	dbHost := os.Getenv("DB_HOST")
-	dbPort := os.Getenv("DB_PORT")
-	dbUser := os.Getenv("DB_USER")
-	dbPassword := os.Getenv("DB_PASSWORD")
-	dbName := os.Getenv("DB_NAME")
-	if dbHost == "" || dbPort == "" || dbUser == "" || dbPassword == "" || dbName == "" {
-		log.Fatal("DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME are not set")
-	}
-
-	dbURL := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", dbUser, dbPassword, dbHost, dbPort, dbName)
-	var err error
-	db, err = pgxpool.New(ctx, dbURL)
+	db, err = pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
-		log.Fatal("Error creating database connection pool")
+		log.Fatal("database pool initialization failed")
 	}
-
 	if err = db.Ping(ctx); err != nil {
-		log.Fatal("Error connecting to database")
+		log.Fatal("database connection failed")
 	}
-
-	slog.Info("database.connected")
+	slog.Info("database.connected", "max_connections", limit)
 }

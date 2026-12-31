@@ -37,7 +37,7 @@ func main() {
 		log.Fatal(err)
 	}
 	slog.Info("execution.policy_loaded", "approved_origins", len(policy.Origins()))
-	pool, err := connectDB(signalCtx, config.Concurrency+2)
+	pool, err := connectDB(signalCtx, 8)
 	if err != nil {
 		log.Fatal("unable to initialize notifier database: ", logError(err))
 	}
@@ -51,6 +51,7 @@ func main() {
 	client := webhookClient(config.Timeout, policy)
 	defer client.CloseIdleConnections()
 	initMetrics()
+	registerPoolMetrics(pool)
 	health := servicehealth.New(pool.Ping)
 	metricsAddress := os.Getenv("METRICS_ADDR")
 	if metricsAddress == "" {

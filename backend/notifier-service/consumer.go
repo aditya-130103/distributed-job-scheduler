@@ -288,6 +288,8 @@ func (n *notifier) processOne(ctx context.Context) (bool, error) {
 }
 
 func (n *notifier) processOneWithContexts(fetchCtx, workCtx context.Context) (bool, error) {
+	busySlots.Add(1)
+	defer busySlots.Add(-1)
 	d, worked, err := n.claim(fetchCtx)
 	if err != nil || d == nil {
 		return worked, err
@@ -307,6 +309,7 @@ func (n *notifier) run(ctx context.Context) {
 
 // Cancel admission independently so committed claims can drain before work cancellation.
 func (n *notifier) runWithDrain(fetchCtx, workCtx context.Context) {
+	totalSlots.Store(int32(n.config.Concurrency))
 	var slots sync.WaitGroup
 	for i := 0; i < n.config.Concurrency; i++ {
 		slots.Add(1)

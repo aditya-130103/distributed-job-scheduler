@@ -7,11 +7,12 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"time"
 
+	"github.com/aditya-130103/distributed-job-scheduler/backend/storeconfig"
 	"github.com/golang-migrate/migrate/v4"
 	"github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
 )
@@ -22,33 +23,22 @@ func main() {
 		log.Println("no .env file, reading from environment")
 	}
 
-	dbHost := os.Getenv("DB_HOST")
-	dbPort := os.Getenv("DB_PORT")
-	dbUser := os.Getenv("DB_USER")
-	dbPassword := os.Getenv("DB_PASSWORD")
-	dbName := os.Getenv("DB_NAME")
-	if dbHost == "" || dbPort == "" || dbUser == "" || dbPassword == "" || dbName == "" {
-		log.Fatal("DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME are not set")
-	}
-
-	dbURL := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=disable", dbUser, dbPassword, dbHost, dbPort, dbName)
-
-	postgressPool, err := pgxpool.New(context.Background(), dbURL)
+	dbURL, _, err := storeconfig.Database(1)
 	if err != nil {
-		log.Fatal("Error creating postgress pool")
+		log.Fatal(err)
 	}
-	defer postgressPool.Close()
-
-	err = postgressPool.Ping(context.Background())
-	if err != nil {
-		log.Fatal("Error pinging postgress pool")
-	}
-
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	db, err := sql.Open("postgres", dbURL)
 	if err != nil {
 		log.Fatal("Error opening database")
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(2)
+	db.SetMaxIdleConns(1)
+	if err = db.PingContext(ctx); err != nil {
+		log.Fatal("database connection failed")
+	}
 
 	driver, err := postgres.WithInstance(db, &postgres.Config{})
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +65,8 @@ func parseDelivery(values map[string]interface{}) (string, int, error) {
 }
 
 func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMessage) error {
+	busySlots.Add(1)
+	defer busySlots.Add(-1)
 	logger := slog.With("message_id", message.ID, "consumer", runner.consumer)
 	if eventID := getString(message.Values, "event_id"); validDeliveryUUID(eventID) {
 		logger = logger.With("event_id", eventID)
@@ -149,6 +152,7 @@ func (runner *jobRunner) processMessage(ctx context.Context, message redis.XMess
 // Each slot reads only when its previous execution has finished. A read uses a
 // finite block so shutdown can stop admission while active slots drain.
 func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurrency int, lease leaseConfig, execute func(context.Context, Job) error, policies ...*executionpolicy.Policy) {
+	totalSlots.Store(int32(concurrency))
 	runner := &jobRunner{db: db, redis: redisClient, execute: execute, consumer: consumerName, lease: lease}
 	if len(policies) > 0 {
 		runner.policy = policies[0]
@@ -181,7 +185,7 @@ func consumeJobs(fetchCtx, workCtx context.Context, consumerName string, concurr
 					select {
 					case <-fetchCtx.Done():
 						return
-					case <-time.After(time.Second):
+					case <-time.After(time.Second/2 + time.Duration(rand.Int64N(int64(time.Second)))):
 					}
 					continue
 				}

@@ -69,6 +69,7 @@ func main() {
 	}
 	auth := &authServer{pool: db, config: authConfig, oidc: &oidcLogin{}}
 	initMetrics()
+	registerPoolMetrics(db)
 	health := servicehealth.New(db.Ping)
 	metricsAddress := os.Getenv("METRICS_ADDR")
 	if metricsAddress == "" {
@@ -87,7 +88,7 @@ func main() {
 	defer stopDispatch()
 	var background sync.WaitGroup
 	dispatcher := &outboxDispatcher{db: db, redis: redisClient, recovery: recovery}
-	for _, run := range []func(context.Context){auth.cleanup, dispatcher.run, dispatcher.runRecovery,
+	for _, run := range []func(context.Context){runBacklogMetrics, auth.cleanup, dispatcher.run, dispatcher.runRecovery,
 		(&executionReaper{db: db, config: executionRecovery}).run} {
 		background.Add(1)
 		go func() { defer background.Done(); run(dispatchCtx) }()
