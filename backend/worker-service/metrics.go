@@ -1,12 +1,7 @@
 package main
 
 import (
-	"log/slog"
-	"net/http"
-	"os"
-
 	"github.com/prometheus/client_golang/prometheus"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // Keep these names, help text and labels aligned with API recovery metrics.
@@ -56,18 +51,6 @@ func initMetrics() {
 	prometheus.MustRegister(executionLeaseRenewals, executionLeaseRenewalFailures, executionLeaseLosses)
 	prometheus.MustRegister(jobAttemptOutcomes, jobRetriesScheduled, jobOutcomes, jobExecutionDuration)
 
-	go func() {
-		address := os.Getenv("METRICS_ADDR")
-		if address == "" {
-			address = ":9091"
-		}
-		mux := http.NewServeMux()
-		mux.Handle("/metrics", promhttp.Handler())
-		slog.Info("metrics.starting", "address", address)
-		if err := http.ListenAndServe(address, mux); err != nil {
-			slog.Error("metrics.listener_failed", "address", address, "error", logError(err))
-		}
-	}()
 }
 
 var executionLeaseRenewals = prometheus.NewCounter(prometheus.CounterOpts{Name: "execution_lease_renewals_total", Help: "Confirmed execution lease renewals."})

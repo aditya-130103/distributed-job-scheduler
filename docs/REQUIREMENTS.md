@@ -112,7 +112,7 @@ The HTTP task performs GET, sends Idempotency-Key=job_id across retries, and tre
 
 ## Deferred scope
 
-Pending-delivery recovery uses stored receipts, fenced inspection, bounded batches, and group restoration at 0. Running-execution recovery uses persisted leases and atomic retry/DLQ events. Initial settings need workload measurements. Legacy unleased executions, historical callback recovery, signed notifications, and production-scale performance remain unresolved.
+Pending-delivery recovery uses stored receipts, fenced inspection, bounded batches, and group restoration at 0. Running-execution recovery uses persisted leases and atomic retry/DLQ events. Initial settings need workload measurements. Legacy unleased executions, historical callback recovery and production-scale performance remain unresolved. Current terminal notifications are signed; see the callback contract below.
 
 Delayed scheduling and cron follow reliable queue recovery. Priorities/fairness, dependencies, SSE, and a scheduler process should follow concrete demand. Workflow replay, signals, and a Temporal-style SDK are outside the initial project scope.
 
@@ -126,3 +126,14 @@ A PostgreSQL-only queue remains a valid alternative if reducing components becom
 - Receivers validate raw bytes, expected application, signature headers and timestamp, then durably deduplicate event IDs. Retry/replay keeps event identity and body while refreshing signature time.
 - Secrets are shown once, never included in listings/audit/logs, and derived from versioned infrastructure roots outside PostgreSQL. Configure identical root rings in API/notifier only.
 - See [design, wire contract and rotation](CALLBACK-SIGNING.md) and [Go receiver example](../backend/webhooks/README.md). Callback rate limits, retention, cancellation events and delivery-history UI remain separate work.
+
+## Application deployment lifecycle
+
+- Startup succeeds only after configuration, required schema, listeners and processing loops initialize. A port conflict fails startup.
+- Liveness checks a responsive process independently of PostgreSQL, Redis and destination availability. It does not replace stalled-work alerts.
+- API readiness requires PostgreSQL; worker readiness requires PostgreSQL and Redis; notifier readiness requires PostgreSQL. Checks share a one-second deadline and return no dependency details. The dashboard has a dependency-independent health route.
+- SIGTERM marks the service unready and stops new admission. The API drains admitted requests for up to 10 seconds; workers and notifiers preserve active work for up to 20 seconds before cancellation. Unfinished work stays recoverable through durable leases/outbox/retries.
+- Compose and Kubernetes grant application containers 40 seconds before SIGKILL. Go services have a 35-second total shutdown ceiling, including resource cleanup. Zero-unavailable rolling updates require surge capacity and compatible migrations.
+- External effects remain at least once. Health checks and graceful drain do not replace receiver idempotency, network isolation, scaling measurements or backups.
+
+See [decisions, dependency table, flow and validation](DEPLOYMENT-HEALTH.md). Namespace/security policy, hosted releases, ingress/TLS/OIDC, KEDA load tests and backup drills remain separate requirements.

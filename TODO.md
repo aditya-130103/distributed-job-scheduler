@@ -4,7 +4,7 @@ A checked item completes the action stated: configuring a manifest does not comp
 
 ## Destination circuit breakers (S07/S08/S14)
 
-Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). The next focus is application probes and drain-aware termination (S15), followed by deployment isolation and measured scaling. PostgreSQL retention and off-host backups remain open.
+Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). Application probes and graceful termination are also implemented and validated in containers and kind. Next: deployment isolation, followed by hosted configuration and measured scaling. PostgreSQL retention and off-host backups remain open.
 
 - [x] Define circuit identity for approved destinations, with separate job and callback traffic; classify outage signals and define cooldown, half-open probes and maximum deferral age
 - [x] Coordinate state and expiring probe ownership across worker/notifier replicas; define behavior when the coordination store is unavailable
@@ -92,13 +92,14 @@ Guide: [support logging](docs/SUPPORT-LOGGING.md).
 
 ## Deployment, storage and scaling (S06/S15)
 
-Guide: [persistence and recovery](docs/PERSISTENCE.md).
+Guides: [persistence and recovery](docs/PERSISTENCE.md), [application health and shutdown](docs/DEPLOYMENT-HEALTH.md).
 
 - [x] Configure Compose named volumes, retained PostgreSQL/Redis PVCs, Redis AOF, store startup/readiness checks and backup/cutover/restore procedures
 - [x] Validate disposable Compose store replacement, crash/recreation, down/up and PostgreSQL dump/restore; validate Kubernetes resource schemas
 - [x] Configure KEDA for unread consumer-group lag and document one autoscaling owner
 - [x] Provide an ingress/TLS manifest; live ingress installation is tracked below
-- [ ] Add application startup/readiness/liveness probes and validate drain-aware termination
+- [x] Add application startup/readiness/liveness probes and validate drain-aware termination in containers and kind; verify dependency outages do not trigger cascading restarts
+- [x] Validate worker/callback completion during Kubernetes scale-down and ready API endpoints during a rolling restart; validate forced cancellation and durable recovery in disposable containers
 - [ ] Move resources to a dedicated namespace and apply tested NetworkPolicies/security settings
 - [ ] Package local/hosted deployment configuration with release images and consistent migration procedures
 - [ ] Install and validate ingress/TLS, DNS and OIDC redirects in kind

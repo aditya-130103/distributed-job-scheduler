@@ -1,9 +1,9 @@
 # Kubernetes Setup Guide
 
-Current access requirements: configure the HTTPS dashboard origin, OIDC provider/client, optional runtime client Secret, and TLS certificate. Apply ownership migrations through 000008 before API startup. Existing installs require explicit legacy-job mapping. Follow [team access setup](TEAM-ACCESS.md); older commands below assume these prerequisites. API metrics now use the private service port 9090.
+Current access requirements: configure the HTTPS dashboard origin, OIDC provider/client, optional runtime client Secret, and TLS certificate. Apply migrations through 000014 before application startup, and provision the scheduler-webhooks Secret described in [callback signing](CALLBACK-SIGNING.md). Existing installs require explicit legacy-job mapping. Follow [team access setup](TEAM-ACCESS.md); older commands below assume these prerequisites. API metrics now use the private service port 9090.
 
 
-This guide walks through the complete Kubernetes deployment from a fresh machine.
+These are local kind deployment examples. Dedicated namespace/network isolation, hosted release packaging, live ingress/OIDC and measured autoscaling remain open in [TODO](../TODO.md). Read [application probes and shutdown](DEPLOYMENT-HEALTH.md) before rollout.
 For local Docker Compose dev, see the [Quick Start in README](../README.md#quick-start-local-dev).
 
 ---
@@ -19,7 +19,7 @@ Docker Compose runs everything on one machine with no fault tolerance. Kubernete
 | No visibility into what's running | Prometheus scrapes metrics, Grafana dashboards show health |
 | Postgres/Redis config scattered | ConfigMaps and Secrets centralise all config |
 
-This project runs on a **kind** (Kubernetes in Docker) cluster — a real multi-node Kubernetes cluster running locally inside Docker containers. 2 control-plane nodes + 6 worker nodes.
+This project runs on a **kind** (Kubernetes in Docker) cluster — a real multi-node Kubernetes cluster running locally inside Docker containers. The optional topology file requests 2 control planes and 4 workers; an existing smaller cluster is sufficient for functional tests. Multiple nodes on one laptop do not demonstrate independent hardware failure tolerance.
 
 ---
 
@@ -33,7 +33,7 @@ brew install kind kubectl helm
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Docker Desktop | latest | Runs the cluster nodes as containers — **disable Docker VMM Beta** in Settings → Beta Features, it breaks `kind load` |
+| Docker Desktop | latest | Runs the cluster nodes as containers |
 | kind | ≥ 0.24 | Creates the local multi-node cluster |
 | kubectl | ≥ 1.28 | Applies manifests, checks pod status |
 | helm | ≥ 3.14 | Installs Prometheus + Grafana |
@@ -46,7 +46,7 @@ brew install kind kubectl helm
 kind create cluster --name multi-node-cluster --config k8s/kind-config.yaml
 ```
 
-The `kind-config.yaml` creates **2 control-plane + 6 worker nodes**. Control-plane nodes manage scheduling and cluster state. Worker nodes run your application pods.
+The `kind-config.yaml` creates **2 control-plane + 4 worker nodes**. Control-plane nodes manage scheduling and cluster state. Worker nodes run your application pods.
 
 Export the kubeconfig so `kubectl` knows which cluster to talk to:
 
@@ -54,7 +54,7 @@ Export the kubeconfig so `kubectl` knows which cluster to talk to:
 kind export kubeconfig --name multi-node-cluster
 ```
 
-Verify all 8 nodes are Ready:
+Verify the nodes in your actual cluster are Ready:
 
 ```bash
 kubectl get nodes
@@ -63,10 +63,10 @@ kubectl get nodes
 # multi-node-cluster-control-plane2   Ready    control-plane
 # multi-node-cluster-worker           Ready    <none>
 # multi-node-cluster-worker2          Ready    <none>
-# ... (6 workers total)
+# ... (4 workers in the example configuration)
 ```
 
-> **After every Docker Desktop restart:** the API server port changes. Re-run `kind export kubeconfig --name multi-node-cluster` to update it. If etcd TLS errors appear in logs, the cluster is unrecoverable — delete and recreate it.
+> Reuse an existing healthy cluster when possible; inspect `kind get clusters`, your kubectl context and node status first. If connectivity changes after a runtime restart, inspect the endpoint and export kubeconfig again if needed. Certificate errors require diagnosis; they do not automatically require cluster deletion.
 
 ---
 
@@ -89,7 +89,7 @@ kubectl get pods -n keda
 ```
 
 **Why KEDA instead of standard HPA?**
-Standard HPA scales on CPU/memory. Our workers can be sitting at 5% CPU while 500 jobs pile up in the queue. KEDA reads the actual Redis `XPENDING` count and scales workers directly based on work waiting — the right signal.
+Our resource-based HPA example uses CPU/memory, which can stay low while HTTP jobs wait in the queue. HPA also supports external metrics; KEDA supplies the Redis trigger and manages that HPA integration. This manifest uses unread consumer-group lag. Workers read only when a slot is free, so pending deliveries mostly describe active work; unread lag describes waiting work. Scaling thresholds still need measured validation.
 
 See [docs/KEDA.md](KEDA.md) for full details on how KEDA works and the ScaledObject configuration.
 
@@ -126,21 +126,21 @@ See [docs/PROMETHEUS-GRAFANA.md](PROMETHEUS-GRAFANA.md) for full details on metr
 
 ## Step 4 — Build Docker images
 
-All images must be built with `DOCKER_BUILDKIT=0` (legacy builder) so they land in the standard Docker daemon store where `kind load` can find them. The new BuildKit writes to an isolated store that kind cannot access.
+Build images into the local runtime store before loading them into kind. If using a separate Buildx builder, use `docker buildx build --load ...`. BuildKit does not inherently prevent kind loading. The following tags match the manifests; hosted releases need registry images and an appropriate pull policy.
 
 ```bash
-DOCKER_BUILDKIT=0 docker build -t db:v2 backend/db
+docker build -t db-migration:v1 backend/db
 
-DOCKER_BUILDKIT=0 docker build -f backend/api-service/Dockerfile -t api-service:v3 backend
+docker build -f backend/api-service/Dockerfile -t api-service:v1 backend
 
-DOCKER_BUILDKIT=0 docker build -f backend/worker-service/Dockerfile -t worker-service:v2 backend
+docker build -f backend/worker-service/Dockerfile -t worker-service:v1 backend
 
-DOCKER_BUILDKIT=0 docker build -f backend/notifier-service/Dockerfile -t notifier-service:v1 backend
+docker build -f backend/notifier-service/Dockerfile -t notifier-service:v1 backend
 
-DOCKER_BUILDKIT=0 docker build -t frontend:v3 frontend/dashboard
+docker build -t frontend:v1 frontend/dashboard
 ```
 
-> Run these commands from the repository root. The Go service build contexts include the shared executionpolicy module. The dashboard uses the runtime API_URL through its same-origin proxy.
+> Run these commands from the repository root. The Go service build contexts include the shared backend modules. The dashboard uses the runtime API_URL through its same-origin proxy.
 
 ---
 
@@ -150,11 +150,11 @@ kind clusters are isolated from your Docker daemon — images must be explicitly
 
 ```bash
 kind load docker-image \
-  db:v2 \
-  api-service:v3 \
-  worker-service:v2 \
+  db-migration:v1 \
+  api-service:v1 \
+  worker-service:v1 \
   notifier-service:v1 \
-  frontend:v3 \
+  frontend:v1 \
   --name multi-node-cluster
 ```
 
@@ -171,9 +171,10 @@ docker exec multi-node-cluster-worker crictl images | grep api-service
 For a fresh install, apply manifests in dependency order. Check `kubectl get storageclass` for a working default provisioner. The PostgreSQL and Redis StatefulSets request retained PVCs (5 GiB and 1 GiB). Existing Deployment-based installations must follow the [backup and storage cutover](PERSISTENCE.md#upgrade-an-existing-installation-first) first: changing resource kind does not move data or remove the old controllers. kind local volumes do not survive deleting the cluster.
 
 ```bash
-# 1. Config and secrets
+# 1. Config and secrets (sample DB credentials are local-only)
 kubectl apply -f k8s/config/configmap.yaml
 kubectl apply -f k8s/config/secrets.yaml
+# Provision scheduler-webhooks separately; do not regenerate roots per rollout.
 
 # 2. Stateful services (Postgres, Redis)
 kubectl apply -f k8s/services/postgres.yaml
@@ -186,9 +187,9 @@ kubectl rollout status statefulset/postgres --timeout=300s
 kubectl rollout status statefulset/redis --timeout=300s
 kubectl get pvc data-postgres-0 data-redis-0
 
-# 4. Run DB migrations (one-shot Job — creates the jobs table)
+# 4. Run all migrations before starting applications
 kubectl apply -f k8s/jobs/db-migration.yaml
-kubectl wait --for=condition=complete job/db-migration --timeout=60s
+kubectl wait --for=condition=complete job/db-migration --timeout=120s
 
 # 5. Application services
 kubectl apply -f k8s/deployments/api-service.yaml
@@ -205,6 +206,8 @@ kubectl apply -f k8s/keda/scaled-object.yaml
 # 7. Prometheus scrape targets
 kubectl apply -f k8s/prometheus/
 ```
+
+An unchanged completed migration Job does not rerun on upgrade. Use a new release Job or deliberately replace the completed Job, and require success before rolling out compatible application images. These baseline manifests still use the default namespace; namespace isolation and coordinated release packaging are separate tasks.
 
 Verify everything is running:
 
@@ -223,6 +226,8 @@ kubectl get pods
 ## Step 7 — Access the services
 
 All access from your host goes through `kubectl port-forward`. Run each in a separate terminal:
+
+Match the dashboard browser URL to `AUTH_PUBLIC_URL` and the identity provider's registered redirect. Local plain HTTP also requires `AUTH_ALLOW_HTTP=true`; the default ConfigMap expects HTTPS ingress. These manifests do not install an identity provider. Configure a reachable provider separately before demonstrating dashboard login.
 
 ```bash
 kubectl port-forward svc/frontend 3000:3000
@@ -251,7 +256,7 @@ kubectl get secret -n monitoring prometheus-grafana \
 
 ```bash
 # 1. Rebuild (example: worker-service)
-DOCKER_BUILDKIT=0 docker build -f backend/worker-service/Dockerfile -t worker-service:v3 backend
+docker build -f backend/worker-service/Dockerfile -t worker-service:v3 backend
 
 # 2. Load into cluster
 kind load docker-image worker-service:v3 --name multi-node-cluster
@@ -273,14 +278,7 @@ kind export kubeconfig --name multi-node-cluster
 kubectl get nodes   # verify connectivity
 ```
 
-If etcd TLS errors appear, recreate the cluster:
-
-```bash
-kind delete cluster --name multi-node-cluster
-kind create cluster --name multi-node-cluster --config k8s/kind-config.yaml
-kind export kubeconfig --name multi-node-cluster
-# then redo: Steps 2–7
-```
+If certificates or connectivity fail, inspect the context, runtime/node state, API endpoint and certificate validity first. Preserve volumes and backups before considering recovery. Deleting a kind cluster destroys its local persistent data; follow [persistence and recovery](PERSISTENCE.md).
 
 ---
 
@@ -289,9 +287,9 @@ kind export kubeconfig --name multi-node-cluster
 ```
 Your machine
 ├── kind cluster (Docker containers acting as K8s nodes)
-│   ├── control-plane ×2  — scheduler, etcd, API server
-│   └── worker nodes ×6   — runs your pods
-│       ├── api-service pod        ← handles HTTP, writes to Postgres + Redis
+│   ├── control-plane nodes — scheduler, etcd, API server
+│   └── worker nodes       — runs your pods
+│       ├── api-service pod        ← commits job + outbox to PostgreSQL; dispatcher publishes Redis
 │       ├── worker-service pod(s)  ← reads from Redis, executes jobs (1–5 replicas)
 │       ├── notifier-service pod   ← claims PostgreSQL notifications, sends webhooks
 │       ├── frontend pod           ← Next.js dashboard
@@ -303,5 +301,13 @@ Your machine
 │   └── alertmanager   ← sends alerts when thresholds breached
 └── keda namespace
     ├── keda-operator            ← watches ScaledObject, manages HPA
-    └── keda-metrics-apiserver   ← reads Redis XPENDING, serves to HPA
+    └── keda-metrics-apiserver   ← reads unread Redis consumer-group lag, serves to HPA
 ```
+
+## Application probes and termination
+
+API/worker/notifier expose private startup, readiness and liveness endpoints on their metrics ports; the dashboard exposes `/healthz`. Readiness checks required stores with a one-second deadline. Liveness does not depend on stores. API accepts durable submissions during Redis outages; worker readiness requires PostgreSQL and Redis, notifier readiness requires PostgreSQL.
+
+Application deployments use zero-unavailable rolling updates, one surge replica, five seconds of stable readiness and a 40-second termination grace. Active worker jobs and callbacks may drain for 20 seconds before cancellation. Surges require spare capacity. Forced deletion/node loss bypasses drain and still relies on PostgreSQL lease/outbox recovery. See the [contract, budgets and diagram](DEPLOYMENT-HEALTH.md).
+
+Do not expose probe/metrics ports through public ingress. Namespace isolation, ingress/TLS/OIDC validation, KEDA scale-up/down, database pool sizing and off-host backup drills remain separate tasks.

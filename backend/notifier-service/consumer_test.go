@@ -284,3 +284,57 @@ func TestNotifierBoundsConcurrencyAndCancelsOnShutdown(t *testing.T) {
 		t.Fatalf("shutdown state: %d %d %v", untouched, retrying, err)
 	}
 }
+
+func TestNotifierDrainsCommittedClaimsWithoutClaimingMore(t *testing.T) {
+	pool := integrationDB(t)
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusNoContent)
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer releaseOnce.Do(func() { close(release) })
+	for i := 0; i < 4; i++ {
+		seedNotification(t, pool, server.URL, 3)
+	}
+	n := testNotifier(t, pool)
+	n.config.Timeout = 5 * time.Second
+	fetchCtx, stopFetch := context.WithCancel(context.Background())
+	defer stopFetch()
+	workCtx, stopWork := context.WithCancel(context.Background())
+	defer stopWork()
+	done := make(chan struct{})
+	go func() { defer close(done); n.runWithDrain(fetchCtx, workCtx) }()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(3 * time.Second):
+			t.Fatal("callbacks did not start")
+		}
+	}
+	stopFetch()
+	select {
+	case <-done:
+		t.Fatal("active callbacks cancelled instead of drained")
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseOnce.Do(func() { close(release) })
+	select {
+	case <-done:
+	case <-time.After(6 * time.Second):
+		t.Fatal("drain did not finish")
+	}
+	var untouched, delivered, retries int
+	err := pool.QueryRow(context.Background(), `SELECT count(*) FILTER(WHERE attempt_count=0),
+        count(*) FILTER(WHERE status='delivered' AND attempt_count=1),
+        count(*) FILTER(WHERE status='pending' AND attempt_count>0) FROM webhook_deliveries`).Scan(&untouched, &delivered, &retries)
+	if err != nil || untouched != 2 || delivered != 2 || retries != 0 {
+		t.Fatalf("drain state: untouched=%d delivered=%d retries=%d error=%v", untouched, delivered, retries, err)
+	}
+}

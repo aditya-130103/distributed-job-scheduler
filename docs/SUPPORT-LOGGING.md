@@ -74,7 +74,11 @@ The worker can begin before the publisher's log line arrives in a log collector.
 | callback.claim_recovered | Previous attempt became unknown after expiry; delivery is pending or exhausted according to its budget |
 | callback.processing_failed | Claim/outcome persistence failed or ownership was lost; inspect durable state before replaying |
 | callback.replay_requested | Exhausted delivery rearmed with the same event ID and an incremented replay_count |
-| metrics.listener_failed | Metrics server could not bind; verify METRICS_ADDR and port ownership |
+| health.listener_failed / http.listener_failed | A running private/public listener failed; the service starts orderly shutdown. Bind failures instead fail startup; verify METRICS_ADDR/HTTP_ADDR and port ownership |
+| service.draining | Readiness disabled and new acquisition stopped; drain_seconds is the active-work budget |
+| service.drain_expired | Active work exceeded the budget and was cancelled; inspect recovery and durable job/callback state |
+| service.work_shutdown_incomplete / service.background_shutdown_incomplete / service.maintenance_shutdown_incomplete | Cancellation did not settle within its bounded wait; durable claims may still require recovery |
+| service.shutdown_deadline | Total shutdown exceeded 35 seconds, including connection cleanup; process exits nonzero before the runtime's 40-second SIGKILL deadline |
 | delivery.quarantined | Sanitized evidence committed; inspect stream/message ID, bounded reason, record_created and acknowledged; job state is unchanged |
 | delivery.quarantine_failed | Evidence or acknowledgement failed; inspect durable record and pending tracking; uncommitted quarantine is never acknowledged |
 | stream.maintenance_degraded | Bounded maintenance pass encountered a dependency error; protected entries remain |

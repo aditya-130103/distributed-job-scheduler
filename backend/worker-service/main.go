@@ -12,10 +12,14 @@ import (
 	"time"
 
 	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/servicehealth"
 	"github.com/joho/godotenv"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	loadErr := godotenv.Load()
 	initLogging()
 	if loadErr != nil {
@@ -48,23 +52,37 @@ func main() {
 	executor := newJobExecutor(policy)
 	defer executor.client.CloseIdleConnections()
 	slog.Info("execution.policy_loaded", "shell_enabled", policy.ShellAllowed(), "approved_origins", len(policy.Origins()))
-	initDB()
+	initDB(signalCtx)
 	defer db.Close()
-	setupDBCtx, stopDBCheck := context.WithTimeout(context.Background(), 5*time.Second)
+	setupDBCtx, stopDBCheck := context.WithTimeout(signalCtx, 5*time.Second)
 	var quarantineReady bool
 	err = db.QueryRow(setupDBCtx, "SELECT to_regclass('stream_quarantine') IS NOT NULL").Scan(&quarantineReady)
 	stopDBCheck()
 	if err != nil || !quarantineReady {
 		log.Fatal("apply stream quarantine migration 000013 before starting workers")
 	}
-	initRedis()
+	initRedis(signalCtx)
 	defer redisClient.Close()
 	initMetrics()
-	setupCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	setupCtx, stop := context.WithTimeout(signalCtx, 5*time.Second)
 	err = ensureConsumerGroup(setupCtx)
 	stop()
 	if err != nil {
 		log.Fatalf("create consumer group: %v", err)
+	}
+
+	health := servicehealth.New(db.Ping, func(ctx context.Context) error { return redisClient.Ping(ctx).Err() })
+	metricsAddress := os.Getenv("METRICS_ADDR")
+	if metricsAddress == "" {
+		metricsAddress = ":9091"
+	}
+	private, err := health.Listen(metricsAddress, promhttp.Handler())
+	if err != nil {
+		log.Fatal("private listener unavailable: ", logError(err))
+	}
+	defer private.Close()
+	if signalCtx.Err() != nil {
+		return
 	}
 
 	fetchCtx, stopFetch := context.WithCancel(context.Background())
@@ -82,22 +100,26 @@ func main() {
 		defer close(done)
 		consumeJobs(fetchCtx, workCtx, consumerName, concurrency, lease, executor.execute, policy)
 	}()
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(quit)
+	health.Started()
 	slog.Info("service.started", "consumer", consumerName, "concurrency", concurrency, "drain_seconds", 20, "execution_lease_seconds", lease.Duration.Seconds())
-	<-quit
-	stopFetch()
-	log.Println("stopped fetching; draining active jobs for up to 20 seconds")
 	select {
-	case <-done:
-	case <-time.After(20 * time.Second):
+	case <-signalCtx.Done():
+	case err = <-private.Done:
+		slog.Error("health.listener_failed", "error", logError(err))
+	}
+	health.Drain()
+	time.AfterFunc(35*time.Second, func() { slog.Error("service.shutdown_deadline"); os.Exit(1) })
+	stopFetch()
+	slog.Info("service.draining", "drain_seconds", 20)
+	if !servicehealth.Wait(done, 20*time.Second) {
 		stopWork()
-		log.Println("drain deadline exceeded; unfinished claims recover after lease expiry")
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
+		slog.Warn("service.drain_expired", "recovery", "execution_lease_expiry")
+		if !servicehealth.Wait(done, 6*time.Second) {
+			slog.Warn("service.work_shutdown_incomplete")
 		}
 	}
-	<-maintenanceDone
+	if !servicehealth.Wait(maintenanceDone, 2*time.Second) {
+		slog.Warn("service.maintenance_shutdown_incomplete")
+	}
+	slog.Info("service.stopped")
 }

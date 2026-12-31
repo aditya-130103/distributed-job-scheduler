@@ -284,12 +284,16 @@ func (n *notifier) finish(ctx context.Context, d notification, result webhookRes
 }
 
 func (n *notifier) processOne(ctx context.Context) (bool, error) {
-	d, worked, err := n.claim(ctx)
+	return n.processOneWithContexts(ctx, ctx)
+}
+
+func (n *notifier) processOneWithContexts(fetchCtx, workCtx context.Context) (bool, error) {
+	d, worked, err := n.claim(fetchCtx)
 	if err != nil || d == nil {
 		return worked, err
 	}
 	slog.Info("callback.started", "event_id", d.ID, "application_id", d.ApplicationID, "signing_key_id", d.SigningKeyID, "job_id", d.JobID, "callback_attempt", d.Attempt, "replay_count", d.Replay)
-	sendCtx, cancel := context.WithDeadline(ctx, d.SendUntil)
+	sendCtx, cancel := context.WithDeadline(workCtx, d.SendUntil)
 	result := sendWebhook(sendCtx, n.client, *d)
 	cancel()
 	// Finish even on shutdown; a failed persistence attempt leaves the lease
@@ -298,13 +302,18 @@ func (n *notifier) processOne(ctx context.Context) (bool, error) {
 }
 
 func (n *notifier) run(ctx context.Context) {
+	n.runWithDrain(ctx, ctx)
+}
+
+// Cancel admission independently so committed claims can drain before work cancellation.
+func (n *notifier) runWithDrain(fetchCtx, workCtx context.Context) {
 	var slots sync.WaitGroup
 	for i := 0; i < n.config.Concurrency; i++ {
 		slots.Add(1)
 		go func() {
 			defer slots.Done()
-			for ctx.Err() == nil {
-				worked, err := n.processOne(ctx)
+			for fetchCtx.Err() == nil {
+				worked, err := n.processOneWithContexts(fetchCtx, workCtx)
 				if err != nil {
 					slog.Error("callback.processing_failed", "error", logError(err))
 				}
@@ -313,7 +322,7 @@ func (n *notifier) run(ctx context.Context) {
 				}
 				timer := time.NewTimer(n.config.Poll + time.Duration(rand.Int64N(int64(n.config.Poll/5)+1)))
 				select {
-				case <-ctx.Done():
+				case <-fetchCtx.Done():
 					timer.Stop()
 					return
 				case <-timer.C:

@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func connectDB(connections int) (*pgxpool.Pool, error) {
+func connectDB(parent context.Context, connections int) (*pgxpool.Pool, error) {
 	for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME"} {
 		if os.Getenv(key) == "" {
 			return nil, errors.New(key + " is required")
@@ -25,7 +25,7 @@ func connectDB(connections int) (*pgxpool.Pool, error) {
 	}
 	cfg.MaxConns = int32(connections)
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

@@ -1,12 +1,7 @@
 package main
 
 import (
-	"log/slog"
 	"net/http"
-	"os"
-	"time"
-
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func newAPIMux(auth *authServer) *http.ServeMux {
@@ -35,18 +30,4 @@ func newAPIMux(auth *authServer) *http.ServeMux {
 		mux.HandleFunc(route, auth.protect(handler))
 	}
 	return mux
-}
-func startPrivateMetrics() {
-	address := os.Getenv("METRICS_ADDR")
-	if address == "" {
-		address = ":9090"
-	}
-	mux := http.NewServeMux()
-	mux.Handle("GET /metrics", promhttp.Handler())
-	go func() {
-		server := &http.Server{Addr: address, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-		if err := server.ListenAndServe(); err != nil {
-			slog.Error("metrics.listener_failed", "error", logError(err))
-		}
-	}()
 }

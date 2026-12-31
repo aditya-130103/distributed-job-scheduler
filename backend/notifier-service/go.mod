@@ -36,3 +36,7 @@ replace github.com/aditya-130103/distributed-job-scheduler/backend/circuitbreake
 require github.com/aditya-130103/distributed-job-scheduler/backend/webhooks v0.0.0
 
 replace github.com/aditya-130103/distributed-job-scheduler/backend/webhooks => ../webhooks
+
+require github.com/aditya-130103/distributed-job-scheduler/backend/servicehealth v0.0.0
+
+replace github.com/aditya-130103/distributed-job-scheduler/backend/servicehealth => ../servicehealth

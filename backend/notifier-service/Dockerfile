@@ -6,11 +6,13 @@ COPY notifier-service/go.mod notifier-service/go.sum ./
 COPY executionpolicy/go.mod /src/executionpolicy/go.mod
 COPY circuitbreaker/go.mod /src/circuitbreaker/go.mod
 COPY webhooks/go.mod /src/webhooks/go.mod
+COPY servicehealth/go.mod /src/servicehealth/go.mod
 RUN go mod download
 
 COPY webhooks /src/webhooks
 COPY executionpolicy /src/executionpolicy
 COPY circuitbreaker /src/circuitbreaker
+COPY servicehealth /src/servicehealth
 COPY notifier-service .
 RUN go build -o notifier-service .
 

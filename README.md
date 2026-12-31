@@ -91,6 +91,7 @@ The original make up / make frontend developer setup remains available for separ
 | [Execution policy](docs/EXECUTION-POLICY.md) | Default shell denial, approved HTTP/callback destinations, checked DNS/IP connections, configuration and failure behavior |
 | [Platform onboarding](docs/PLATFORM-ONBOARDING.md) | Why administrators create teams, owner permissions, identity lookup, atomic audit and key rotation; [local walkthrough](docs/LOCAL-PLATFORM.md) |
 | [Persistent storage and recovery](docs/PERSISTENCE.md) | Volume choices, Redis AOF, existing-install cutover, backup/restore, and durability limits |
+| [Application health and shutdown](docs/DEPLOYMENT-HEALTH.md) | Probe dependencies, drain sequence, termination budgets and deployment validation |
 | [Validation and rollout](docs/DURABLE-DISPATCH.md) | Existing tests, runtime settings, deployment steps, and operational limitations |
 | [Requirements](docs/REQUIREMENTS.md) and [TODO](TODO.md) | What is delivered and what is still planned |
 

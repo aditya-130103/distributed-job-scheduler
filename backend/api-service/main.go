@@ -4,18 +4,24 @@ import (
 	"context"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/aditya-130103/distributed-job-scheduler/backend/executionpolicy"
+	"github.com/aditya-130103/distributed-job-scheduler/backend/servicehealth"
 	"github.com/aditya-130103/distributed-job-scheduler/backend/webhooks"
 	"github.com/joho/godotenv"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 func main() {
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 	loadErr := godotenv.Load()
 	initLogging()
 	if loadErr != nil {
@@ -43,42 +49,51 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	initDB()
+	initDB(signalCtx)
 	defer db.Close()
 
 	initRedis()
 	defer redisClient.Close()
 
+	setupCtx, stopSetup := context.WithTimeout(signalCtx, 5*time.Second)
+	defer stopSetup()
 	var ready bool
-	if err = db.QueryRow(context.Background(), "SELECT count(*)=2 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='jobs' AND column_name IN ('team_id','application_id') AND is_nullable='NO'").Scan(&ready); err != nil || !ready {
+	if err = db.QueryRow(setupCtx, "SELECT count(*)=2 FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='jobs' AND column_name IN ('team_id','application_id') AND is_nullable='NO'").Scan(&ready); err != nil || !ready {
 		log.Fatal("apply ownership migrations and map legacy jobs before starting API")
 	}
-	if err = db.QueryRow(context.Background(), "SELECT to_regclass('access_audit') IS NOT NULL").Scan(&ready); err != nil || !ready {
+	if err = db.QueryRow(setupCtx, "SELECT to_regclass('access_audit') IS NOT NULL").Scan(&ready); err != nil || !ready {
 		log.Fatal("apply platform management migration 000009 before starting API")
 	}
-	if err = db.QueryRow(context.Background(), "SELECT to_regclass('webhook_signing_keys') IS NOT NULL").Scan(&ready); err != nil || !ready {
+	if err = db.QueryRow(setupCtx, "SELECT to_regclass('webhook_signing_keys') IS NOT NULL").Scan(&ready); err != nil || !ready {
 		log.Fatal("apply callback signing migration 000014 before starting API")
 	}
 	auth := &authServer{pool: db, config: authConfig, oidc: &oidcLogin{}}
 	initMetrics()
-	startPrivateMetrics()
+	health := servicehealth.New(db.Ping)
+	metricsAddress := os.Getenv("METRICS_ADDR")
+	if metricsAddress == "" {
+		metricsAddress = ":9090"
+	}
+	private, err := health.Listen(metricsAddress, promhttp.Handler())
+	if err != nil {
+		log.Fatal("private listener unavailable: ", logError(err))
+	}
+	defer private.Close()
+	if signalCtx.Err() != nil {
+		return
+	}
 
 	dispatchCtx, stopDispatch := context.WithCancel(context.Background())
 	defer stopDispatch()
-	go auth.cleanup(dispatchCtx)
-	dispatchDone := make(chan struct{})
-	recoveryDone := make(chan struct{})
-	executionRecoveryDone := make(chan struct{})
+	var background sync.WaitGroup
 	dispatcher := &outboxDispatcher{db: db, redis: redisClient, recovery: recovery}
-	go func() {
-		defer close(dispatchDone)
-		dispatcher.run(dispatchCtx)
-	}()
-	go func() { defer close(recoveryDone); dispatcher.runRecovery(dispatchCtx) }()
-	go func() {
-		defer close(executionRecoveryDone)
-		(&executionReaper{db: db, config: executionRecovery}).run(dispatchCtx)
-	}()
+	for _, run := range []func(context.Context){auth.cleanup, dispatcher.run, dispatcher.runRecovery,
+		(&executionReaper{db: db, config: executionRecovery}).run} {
+		background.Add(1)
+		go func() { defer background.Done(); run(dispatchCtx) }()
+	}
+	backgroundDone := make(chan struct{})
+	go func() { background.Wait(); close(backgroundDone) }()
 
 	address := os.Getenv("HTTP_ADDR")
 	if address == "" {
@@ -92,30 +107,39 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              address,
-		Handler:           middleware(mux),
+		Handler:           health.Admit(middleware(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
-	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server error: %v", err)
-		}
-	}()
-
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
-	log.Println("shutting down api-service...")
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		log.Fatal("public listener unavailable: ", logError(err))
+	}
+	publicDone := make(chan error, 1)
+	go func() { publicDone <- srv.Serve(listener) }()
+	health.Started()
+	slog.Info("service.started", "http_addr", address, "metrics_addr", metricsAddress)
+	select {
+	case <-signalCtx.Done():
+	case err = <-publicDone:
+		slog.Error("http.listener_failed", "error", logError(err))
+	case err = <-private.Done:
+		slog.Error("health.listener_failed", "error", logError(err))
+	}
+	health.Drain()
+	// Leave this armed through deferred pool cleanup; main exit ends the timer.
+	time.AfterFunc(35*time.Second, func() { slog.Error("service.shutdown_deadline"); os.Exit(1) })
+	slog.Info("service.draining", "drain_seconds", 10)
+	stopDispatch()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("forced shutdown: %v", err)
+		slog.Warn("service.drain_expired", "active_requests_cancelled", true)
+		_ = srv.Close()
 	}
-	stopDispatch()
-	<-dispatchDone
-	<-recoveryDone
-	<-executionRecoveryDone
-	log.Println("api-service stopped")
+	if !servicehealth.Wait(backgroundDone, 6*time.Second) {
+		slog.Warn("service.background_shutdown_incomplete")
+	}
+	slog.Info("service.stopped")
 }

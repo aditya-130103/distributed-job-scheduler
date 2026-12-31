@@ -41,6 +41,13 @@ services:
     restart: no
 
   api-service:
+    stop_grace_period: 40s
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9090/readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
     build:
       context: ./backend
       dockerfile: api-service/Dockerfile
@@ -77,6 +84,13 @@ services:
       - "127.0.0.1:3001:3001"
 
   worker-service:
+    stop_grace_period: 40s
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9091/readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
     build:
       context: ./backend
       dockerfile: worker-service/Dockerfile
@@ -105,6 +119,13 @@ services:
         condition: service_completed_successfully
 
   notifier-service:
+    stop_grace_period: 40s
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:9091/readyz]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
     build:
       context: ./backend
       dockerfile: notifier-service/Dockerfile
@@ -128,6 +149,13 @@ services:
         condition: service_completed_successfully
 
   frontend:
+    stop_grace_period: 40s
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:3000/healthz]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
     build:
       context: ./frontend/dashboard
     ports:
