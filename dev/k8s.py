@@ -260,7 +260,7 @@ def bootstrap(args):
         config = {'kind': 'Cluster', 'apiVersion': 'kind.x-k8s.io/v1alpha4', 'networking': {'disableDefaultCNI': True, 'podSubnet': '192.168.0.0/16'}, 'nodes': [{'role': 'control-plane', 'extraPortMappings': [{'containerPort': 30080, 'hostPort': 8088, 'listenAddress': '127.0.0.1'}, {'containerPort': 30443, 'hostPort': 8443, 'listenAddress': '127.0.0.1'}]}, {'role': 'worker'}]}
         path = LOCAL / 'kind.json';path.write_text(json.dumps(config))
         print('Creating isolated cluster', args.cluster, flush=True)
-        previous = run(['kubectl', 'config', 'current-context'], quiet=True).strip()
+        previous = run(['kubectl', 'config', 'view', '-o', 'jsonpath={.current-context}'], quiet=True).strip()
         try:
             run(['kind', 'create', 'cluster', '--name', args.cluster, '--image', 'kindest/node:v1.36.1', '--config', path], quiet=True)
         finally:

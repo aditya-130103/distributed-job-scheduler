@@ -3,6 +3,7 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -47,6 +48,26 @@ class ReleaseFailureTests(unittest.TestCase):
             applied = [item for call in apply.call_args_list for item in call.args[1]]
             self.assertTrue(any(item['kind'] == 'Job' for item in applied))
             self.assertFalse(any(item['kind'] == 'Deployment' for item in applied))
+
+    def test_bootstrap_handles_empty_context_and_restores_existing_context(self):
+        args = argparse.Namespace(context='kind-scheduler-test', cluster='scheduler-test')
+        for previous in ['', 'kind-personal']:
+            calls = []
+
+            def run(command, **kwargs):
+                calls.append(command)
+                if command[:3] == ['kubectl', 'config', 'view']:
+                    return previous
+                if command[:3] == ['kind', 'create', 'cluster']:
+                    raise RuntimeError('simulated cluster creation failure')
+                return ''
+
+            with self.subTest(previous=previous), tempfile.TemporaryDirectory() as directory, \
+                    patch.object(deployment, 'LOCAL', Path(directory)), patch.object(deployment, 'run', side_effect=run):
+                with self.assertRaisesRegex(RuntimeError, 'simulated cluster creation failure'):
+                    deployment.bootstrap(args)
+                restores = [call for call in calls if call[:3] == ['kubectl', 'config', 'use-context']]
+                self.assertEqual(restores, [['kubectl', 'config', 'use-context', previous]] if previous else [])
 
 
 if __name__ == '__main__':

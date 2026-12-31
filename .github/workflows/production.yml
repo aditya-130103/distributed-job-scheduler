@@ -110,7 +110,7 @@ jobs:
           cache-dependency-path: backend/**/go.sum
       - name: Check reachable Go vulnerabilities
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           for module in storeconfig servicehealth executionpolicy circuitbreaker webhooks db api-service worker-service notifier-service; do
             (cd "backend/$module" && govulncheck ./...)
           done
