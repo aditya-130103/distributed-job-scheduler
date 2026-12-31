@@ -2,6 +2,34 @@ rule_files:
   - /etc/prometheus/rules/alerts.yaml
 evaluation_interval: 15s
 tests:
+  - name: intentional outbox waits must not trigger dispatch alerts
+    interval: 15s
+    input_series:
+      - series: outbox_oldest_pending_seconds{instance="api-a"}
+        values: 3600x20
+      - series: queue_oldest_ready_seconds{instance="api-a"}
+        values: 0x20
+      - series: outbox_publication_failures_total{instance="api-a"}
+        values: 0+1x20
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SchedulerDispatchFailures
+        exp_alerts: []
+  - name: overdue work with publication failures needs investigation
+    interval: 15s
+    input_series:
+      - series: queue_oldest_ready_seconds{instance="api-a"}
+        values: 180x20
+      - series: outbox_publication_failures_total{instance="api-a"}
+        values: 0+1x20
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SchedulerDispatchFailures
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Due jobs are waiting while publication failures are observed
+              description: Check Redis connectivity and outbox failure logs. Future retries do not count as overdue work.
   - name: shared backlog replicas must not double the age
     interval: 15s
     input_series:

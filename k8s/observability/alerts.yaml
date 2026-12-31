@@ -29,13 +29,13 @@ groups:
         annotations:
           summary: Due callbacks have waited more than two minutes
           description: Check notifier slots, signing keys, destination policies and circuit state.
-      - alert: SchedulerPublicationStalled
-        expr: max(outbox_oldest_pending_seconds) > 60
+      - alert: SchedulerDispatchFailures
+        expr: max(queue_oldest_ready_seconds) > 60 and sum(rate(outbox_publication_failures_total[5m])) > 0
         for: 2m
         labels: {severity: warning}
         annotations:
-          summary: Outbox publication is falling behind
-          description: Check Redis connectivity and outbox publication failure logs. Accepted work remains in PostgreSQL.
+          summary: Due jobs are waiting while publication failures are observed
+          description: Check Redis connectivity and outbox failure logs. Future retries do not count as overdue work.
       - alert: SchedulerPoolPressure
         expr: database_pool_connections{state="acquired"} / ignoring(state) database_pool_connections{state="limit"} > 0.9
         for: 5m

@@ -19,7 +19,7 @@ PostgreSQL owns job and notification state. Redis is the delivery transport; a h
 
 Backlog gauges describe a shared database: aggregate with **max**, never sum across API replicas. Slots and connection counts are per process: sum across pods when measuring total capacity. The snapshot reads are bounded by a three-second timeout and run every ten seconds; they add measurable database work and should be revisited at large cardinality.
 
-Alerts cover missing API scrapes, stale snapshots, overdue jobs/callbacks, stalled publication and pool pressure. Thresholds are starting operational objectives, not claimed service guarantees. Prometheus evaluates them locally; paging/email/chat delivery requires an operator-configured receiver and is not connected by this repository.
+Alerts cover missing API scrapes, stale snapshots, overdue jobs/callbacks, publication failures accompanying overdue jobs, and pool pressure. Raw outbox age includes intentionally delayed retries, so it must not independently trigger a stalled-work alert. The dispatch alert correlates due-job age with recent publication errors; it is an investigation signal, not proof that every waiting job has an unpublished event. Thresholds are starting operational objectives, not claimed service guarantees. Prometheus evaluates them locally; paging/email/chat delivery requires an operator-configured receiver and is not connected by this repository.
 
 ## Private access
 
