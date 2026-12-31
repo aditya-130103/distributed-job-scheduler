@@ -28,7 +28,7 @@ This pass covers eight deployment and operational improvements. The implementati
 | Scaling/recovery | Fixed 1/2/4 workers and KEDA up to five, return to one, reconciliation of all accepted jobs; Redis outage/loss and forced worker termination passed; see [measurements](LOAD-VALIDATION.md) |
 | Release checks | Nine Go modules pass integration/race/vet; dashboard lint/build pass; no reachable Go vulnerabilities or npm audit findings; all five release images have no fixable HIGH/CRITICAL Trivy findings |
 
-The checked-in workflow repeats platform/browser/fault/load checks and dependency/image scanning. Version-tag publication is gated on those checks and reuses the tested images. A hosted-provider deployment and tagged GHCR publication have not been performed by the local validation.
+The complete workflow also passed on a clean GitHub Actions runner: dependency/image scanning, repeated migration-first deployment, browser login, isolation, persistence/recovery, observability and fixed-worker/KEDA load checks. Backend integration/race/vet and dashboard checks passed in their companion workflow. Version-tag publication is gated on those checks and reuses the tested images. Hosted-provider deployment and tagged GHCR publication have not been exercised.
 
 No backup service or S3 destination is part of this active pass. Revisit backup automation, local/off-host restore drills, node/disk-loss recovery objectives and hosted HA/storage choice later. Existing volumes remain the runtime storage. Credentials and signing roots stay outside Git. Deferred work stays unchecked in TODO; completing this pass will not establish disaster-recovery readiness.
 

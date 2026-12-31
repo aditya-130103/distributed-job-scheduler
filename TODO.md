@@ -120,6 +120,7 @@ Guides: [persistence and recovery](docs/PERSISTENCE.md), [application health and
 - [x] Validate auth, management, retry and recovery behavior with disposable runtime/browser scenarios
 - [x] Automate repeatable container/browser fault scenarios as release checks
 - [x] Add image builds and dependency/container checks to the release pipeline
+- [x] Confirm the complete platform workflow passes on a clean CI runner, including browser, isolation, recovery, observability and scaling checks
 
 ## Later scheduling features (S18/S19)
 
