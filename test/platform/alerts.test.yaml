@@ -1,0 +1,33 @@
+rule_files:
+  - /etc/prometheus/rules/alerts.yaml
+evaluation_interval: 15s
+tests:
+  - name: shared backlog replicas must not double the age
+    interval: 15s
+    input_series:
+      - series: queue_oldest_ready_seconds{instance="api-a"}
+        values: 100x20
+      - series: queue_oldest_ready_seconds{instance="api-b"}
+        values: 100x20
+      - series: queue_waiting_jobs{instance="api-a"}
+        values: 10000x20
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: SchedulerJobOverdue
+        exp_alerts: []
+  - name: overdue work must stay overdue before alerting
+    interval: 15s
+    input_series:
+      - series: queue_oldest_ready_seconds{instance="api-a"}
+        values: 180x20
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: SchedulerJobOverdue
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: SchedulerJobOverdue
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Due jobs have waited more than two minutes
+              description: Check active slots, outbox age, Redis health and worker readiness. Future retries are excluded.
