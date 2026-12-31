@@ -125,7 +125,7 @@ ORDER BY available_at, created_at;
 
 During a Redis outage, backlog is expected to grow. After recovery, eligible events should publish automatically; claims from stopped dispatchers can take up to 60 seconds to expire. Persistent database/encoding errors remain visible in logs and last_error. Published events are retained and stream trimming is disabled until a safe retention policy is added, so storage must be monitored.
 
-The KEDA Redis Streams trigger uses consumer-group lag (lagCount) instead of pendingEntriesCount: bounded workers leave unread jobs in the stream rather than pulling them all into pending. This requires Redis 7 and is supported by the repository's KEDA 2.16 setup. Configuration compatibility was checked against the official KEDA 2.16 Redis Streams documentation; live scaling remains untested. Install one autoscaling owner for the worker Deployment.
+The KEDA Redis Streams trigger uses unread consumer-group lag because bounded workers fetch only into free execution slots. Redis 7 and pinned KEDA 2.21.2 provide this signal. Install one autoscaling owner for the worker Deployment; see [configuration](KEDA.md) and [reproducible measurements](LOAD-VALIDATION.md).
 
 ## What still needs manual investigation
 

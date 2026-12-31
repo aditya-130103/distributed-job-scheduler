@@ -53,7 +53,7 @@ Replace the example origin with your actual receiver. Approve only destinations 
 
 Run `dev/platform.sh up` to recreate services with consistent settings, then refresh the dashboard. Submit Job shows approved origins; no destination approval is inferred from creating a team or an application. This increment uses operator configuration, not a destination-management UI. Keep the list empty until a receiver is chosen.
 
-For Kubernetes, update the two entries in `k8s/config/configmap.yaml`, apply the ConfigMap, and roll API, worker and notifier deployments together. Environment variables already loaded by running pods do not refresh automatically. Build Go service images from the backend root as documented in [Kubernetes setup](KUBERNETES.md).
+For Kubernetes, update the two entries in `k8s/base/config/configmap.yaml`, apply the ConfigMap, and roll API, worker and notifier deployments together. Environment variables already loaded by running pods do not refresh automatically. Build Go service images from the backend root as documented in [Kubernetes setup](KUBERNETES.md).
 
 ## Request and execution flow
 

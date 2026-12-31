@@ -4,7 +4,7 @@ A checked item completes the action stated: configuring a manifest does not comp
 
 ## Destination circuit breakers (S07/S08/S14)
 
-Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). Application probes and graceful termination are also implemented and validated in containers and kind. Next: deployment isolation, followed by repeatable configuration, observability and measured scaling. See the [active production-readiness plan](docs/PRODUCTION-READINESS.md). PostgreSQL retention remains open. Backup automation and new restore drills are deferred; existing persistence and completed validation remain in place.
+Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). Application probes and graceful termination are also implemented and validated in containers and kind. The deployment pass adds namespace isolation, repeatable configuration, bounded store connections, observability and measured scaling. See the [active production-readiness plan](docs/PRODUCTION-READINESS.md). PostgreSQL retention remains open. Backup automation and new restore drills are deferred; existing persistence and completed validation remain in place.
 
 - [x] Define circuit identity for approved destinations, with separate job and callback traffic; classify outage signals and define cooldown, half-open probes and maximum deferral age
 - [x] Coordinate state and expiring probe ownership across worker/notifier replicas; define behavior when the coordination store is unavailable
@@ -32,7 +32,8 @@ Designs: [architecture](docs/ARCHITECTURE.md), [Redis recovery](docs/REDIS-RECOV
 - [ ] Define a general maximum total job age beyond circuit waiting
 - [x] Add bounded Redis stream retention, stale terminal tracking cleanup, missing-body handling and durable malformed-delivery quarantine; preserve outstanding work and other groups
 - [ ] Define PostgreSQL outbox/job-attempt/quarantine retention and archive policy; measure cleanup throughput and protected-backlog growth
-- [ ] Add jitter to worker Redis-read error backoff; if trusted shell remains enabled, bound output and handle subprocess descendants
+- [x] Add jitter to worker Redis-read error backoff
+- [ ] If trusted shell is enabled, bound output and handle subprocess descendants; shell remains disabled by default
 
 ## Access, onboarding and isolation (S01)
 
@@ -45,7 +46,8 @@ Designs: [team access](docs/TEAM-ACCESS-DESIGN.md), [onboarding](docs/PLATFORM-O
 - [x] Provide a persistent local Keycloak platform without seeded employees, teams or credentials
 - [x] Disable shell by default, enforce approved HTTP/callback origins and DNS/IP checks, and refuse redirects/proxies at admission and execution
 - [x] Show supported job types and approved origins in the dashboard; validate restrictions with isolated receivers
-- [ ] Finish workload/network isolation before shared hosting; isolate custom-code execution if that capability is added
+- [x] Enforce dedicated namespaces, restricted application pods and tested NetworkPolicies
+- [ ] Validate provider-specific hosting boundaries; isolate custom-code execution if that capability is added
 - [ ] Add invitation/directory automation, management-list pagination and platform-admin lifecycle UI when needed
 - [ ] Add per-application destination approvals when needed; current approval remains platform operator configuration
 
@@ -73,7 +75,8 @@ Designs: [durable notifications](docs/WEBHOOK-DELIVERY.md), [callback signing](d
 - [x] Add a signed Go callback receiver example with transactional inbox and business-result writes
 - [ ] Add a Go client and expand the consuming example to cover submission and execution
 - [ ] Define registered-handler contracts and routing to compatible workers when custom handlers are needed
-- [ ] Improve domain/repository boundaries incrementally and configure hosted database TLS; module consolidation is a design choice
+- [x] Share bounded PostgreSQL/Redis connection configuration; require verified TLS for hosted stores
+- [ ] Improve domain/repository boundaries incrementally; module consolidation is a design choice
 - [ ] Add optional SSE updates after measuring the existing bounded polling
 
 ## Observability, fairness and load (S14/S19/S20)
@@ -83,12 +86,14 @@ Guide: [support logging](docs/SUPPORT-LOGGING.md).
 - [x] Add structured lifecycle logging and publication/recovery/lease metrics
 - [x] Separate committed attempt outcomes, scheduled retries and terminal job outcomes, including recovery, cancellation and circuit-wait expiry
 - [x] Measure returned executor-call duration separately from database/queue operations; correct Grafana rate units, replica aggregation and dashboard sample/unavailable labels
-- [ ] Measure active/available slots, ready backlog/overdue age and callback backlog separately from intentionally scheduled waits
-- [ ] Add bounded destination/circuit metrics, alerting, centralized log retention and request/trace propagation
+- [x] Measure active/available slots, ready backlog/overdue age and callback backlog separately from intentionally scheduled waits
+- [x] Add bounded destination/circuit metrics, tested alert rules and private retained lifecycle logs
+- [ ] Extend request/trace propagation and connect operator paging destinations when needed
 - [ ] Define submission quotas, per-application concurrency/fairness and workload classes
-- [ ] Define workload and latency/recovery objectives; benchmark fixed-rate traffic, bursts, slow receivers and destination outages
-- [ ] Compare one/two/four workers, record resource limits and bottlenecks, and reconcile every accepted job after each experiment
-- [ ] Publish reproducible results before claiming heavy-load capacity
+- [x] Define controlled arrival/burst/slow-receiver workloads and measure latency and failure recovery
+- [x] Compare one/two/four workers, record resource limits and bottlenecks, and reconcile every accepted job after each experiment
+- [ ] Establish sustained-load SLOs and destination-outage capacity; tune from longer soak tests
+- [x] Publish reproducible local scaling/recovery results with explicit capacity limits
 
 ## Deployment, storage and scaling (S06/S15)
 
@@ -100,11 +105,11 @@ Guides: [persistence and recovery](docs/PERSISTENCE.md), [application health and
 - [x] Provide an ingress/TLS manifest; live ingress installation is tracked below
 - [x] Add application startup/readiness/liveness probes and validate drain-aware termination in containers and kind; verify dependency outages do not trigger cascading restarts
 - [x] Validate worker/callback completion during Kubernetes scale-down and ready API endpoints during a rolling restart; validate forced cancellation and durable recovery in disposable containers
-- [ ] Move resources to a dedicated namespace and apply tested NetworkPolicies/security settings
-- [ ] Package local/hosted deployment configuration with release images and consistent migration procedures
-- [ ] Install and validate ingress/TLS, DNS and OIDC redirects in kind
-- [ ] Test KEDA scale-up/down, worker disruption and database pool limits at maximum replicas
-- [ ] Validate PostgreSQL/Redis pod replacement reuses existing Kubernetes PVCs and preserves data
+- [x] Move resources to a dedicated namespace and apply tested NetworkPolicies/security settings
+- [x] Package local/hosted deployment configuration with release images and consistent migration procedures
+- [x] Install and validate ingress/TLS, DNS and OIDC redirects in kind
+- [x] Test KEDA scale-up/down, worker disruption and database pool limits at maximum replicas
+- [x] Validate PostgreSQL/Redis pod replacement reuses existing Kubernetes PVCs and preserves data
 - [ ] **Deferred:** new local/off-host backup automation, S3-compatible destination selection and recurring restore drills
 - [ ] **Deferred with disaster recovery:** exercise node/disk loss, measure restore objectives and select hosted storage/HA strategy
 
@@ -113,8 +118,8 @@ Guides: [persistence and recovery](docs/PERSISTENCE.md), [application health and
 - [x] Run required PostgreSQL/Redis integration fixtures, race tests and vet in CI
 - [x] Run dashboard lint and production build in CI
 - [x] Validate auth, management, retry and recovery behavior with disposable runtime/browser scenarios
-- [ ] Automate repeatable container/browser fault scenarios as release checks
-- [ ] Add image builds and dependency/container checks to the release pipeline
+- [x] Automate repeatable container/browser fault scenarios as release checks
+- [x] Add image builds and dependency/container checks to the release pipeline
 
 ## Later scheduling features (S18/S19)
 

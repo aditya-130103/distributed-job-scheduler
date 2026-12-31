@@ -136,4 +136,17 @@ A PostgreSQL-only queue remains a valid alternative if reducing components becom
 - Compose and Kubernetes grant application containers 40 seconds before SIGKILL. Go services have a 35-second total shutdown ceiling, including resource cleanup. Zero-unavailable rolling updates require surge capacity and compatible migrations.
 - External effects remain at least once. Health checks and graceful drain do not replace receiver idempotency, network isolation, scaling measurements or backups.
 
-See [decisions, dependency table, flow and validation](DEPLOYMENT-HEALTH.md). Namespace/security policy, hosted releases, ingress/TLS/OIDC, KEDA load tests and backup drills remain separate requirements.
+See [decisions, dependency table, flow and validation](DEPLOYMENT-HEALTH.md) and the [production-readiness acceptance status](PRODUCTION-READINESS.md). Backup automation and new restore drills remain deferred.
+
+## Deployment and operation contract
+
+- Run scheduler workloads in a dedicated restricted namespace. Default-deny network rules permit only required store, identity, ingress, DNS, monitoring and operator-approved receiver paths. A policy-enforcing CNI is required.
+- Render local/hosted profiles consistently. Use versioned images and require a successful bounded migration Job before changing application Deployments. Failed migrations stop the rollout.
+- Bound connection pools per process and budget maximum replicas, surge and maintenance clients. Hosted PostgreSQL uses verify-full; hosted Redis uses verified TLS. Private CAs are mounted from Secrets.
+- Use HTTPS for dashboard and identity entry points, exact OIDC redirects and secure session cookies. Application clients can send scoped Bearer keys through the same HTTPS proxy.
+- Expose private metrics for due work, deferred work, execution slots and database pools; detect stale snapshots. Retain searchable lifecycle logs with bounded labels and storage, separate from the product UI.
+- Validate that store pod replacement preserves PVC identity and data. This does not establish node/disk-loss recovery or hosted storage HA.
+- Compare fixed worker counts and KEDA under reproducible workloads. Reconcile every accepted job and publish measured latency, throughput and resource use before making capacity claims.
+- Release checks build and scan application images, scan dependencies and exercise real browser/network/recovery/scaling paths. Version-tag publication reuses the exact tested images.
+
+See [deployment](KUBERNETES.md), [operations](OPERATIONS.md), [scaling](KEDA.md) and [validation](LOAD-VALIDATION.md). These requirements preserve the existing at-least-once execution and independent durable callback contracts.

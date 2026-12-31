@@ -2,7 +2,7 @@
 
 Workers fetch a message only when an execution slot is free. CPU usage does not reliably describe the waiting work, especially for HTTP jobs. The Redis Streams consumer group's **unread lag** provides a signal for that backlog.
 
-The repository targets KEDA 2.16 and Redis 7. The `lagCount` configuration was checked against the [KEDA 2.16 Redis Streams documentation](https://keda.sh/docs/2.16/scalers/redis-streams/); live Kubernetes scaling has not yet been validated.
+The repository targets KEDA 2.21 and Redis 7. The `lagCount` configuration was checked against the [KEDA 2.21 Redis Streams documentation](https://keda.sh/docs/2.21/scalers/redis-streams/); the pinned local addon installs 2.21.2. Reproducible checks and measurement status are in [load validation](LOAD-VALIDATION.md).
 
 ## How scaling works
 
@@ -36,15 +36,12 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: worker-service
-  pollingInterval: 30
-  cooldownPeriod: 300
-  initialCooldownPeriod: 0
   minReplicaCount: 1
   maxReplicaCount: 5
   triggers:
     - type: redis-streams
       metadata:
-        address: redis.default.svc.cluster.local:6379
+        address: redis.scheduler.svc.cluster.local:6379
         stream: jobs
         consumerGroup: workers
         lagCount: "10"
@@ -53,21 +50,21 @@ spec:
 
 The approximate target is `ceil(unreadLag / 10)`, bounded by the minimum and maximum replicas. For example, lag 20 targets two replicas and lag 50 targets five. Actual changes also depend on metric availability, HPA tolerance, stabilization windows, and controller timing. Scaling is not instantaneous.
 
-`pollingInterval` controls KEDA polling; HPA also has its own reconciliation interval. `cooldownPeriod` applies to scaling to zero, not ordinary HPA reductions from five replicas to one. This configuration keeps at least one replica, so HPA stabilization governs those reductions.
+HPA reconciliation and its stabilization policy govern scaling between one and five workers. KEDA's cooldown applies to scaling to zero, so this profile omits it. An explicit polling interval is also unnecessary here because metric caching and scaling to zero are disabled.
 
 ## Operational decisions
 
 - **Consumer-group lag:** `lagCount` requires Redis 7. Keep this signal aligned with the bounded consumer implementation.
 - **One initial worker:** workers create the stream and consumer group at startup. Keeping one replica avoids a fresh-install bootstrap dependency on a group that does not yet exist. Redis consumer groups persist after all workers disconnect; connections do not control their lifetime. Scaling to zero could be introduced after provisioning the group independently and testing activation.
 - **One autoscaling owner:** the repository also contains a CPU HPA example. Do not apply it to the same Deployment alongside the KEDA-managed HPA. Remove or deliberately transfer ownership of an existing HPA before enabling KEDA.
-- **Redis address:** the fully qualified service name identifies Redis in the `default` namespace even when KEDA runs in another namespace. Change it when deploying Redis elsewhere.
+- **Redis address:** the fully qualified service name identifies Redis in the `scheduler` namespace even when KEDA runs in another namespace. Change it when deploying Redis elsewhere.
 - **Credentials:** the current development Redis has no authentication. For authenticated Redis, use `TriggerAuthentication` with a Kubernetes Secret rather than adding a password to this file.
 
 ## Verify before relying on autoscaling
 
 Inspect `XINFO GROUPS jobs`, the ScaledObject conditions, and the generated HPA metrics while submitting a controlled workload. Confirm that unread lag grows when execution slots are full and decreases as workers complete jobs. Validate replica changes under load, including long-running tasks and termination during scale-down.
 
-Worker shutdown allows 20 seconds to drain while active execution leases renew. Uncommitted leased executions become eligible for bounded retry/failure recovery after expiry; legacy unleased running rows need manual investigation. A falling unread lag does not mean every execution has finished. Native-process crash/pause tests cover the lease protocol, but live Kubernetes scale-down and interruption behavior still need validation; see [worker recovery](WORKER-RECOVERY-DESIGN.md) and [durable dispatch limits](DURABLE-DISPATCH.md).
+Worker shutdown allows 20 seconds to drain while active execution leases renew. Uncommitted leased executions become eligible for bounded retry/failure recovery after expiry; legacy unleased running rows need manual investigation. A falling unread lag does not mean every execution has finished. Native-process tests cover the lease protocol, and the platform release checks exercise Kubernetes interruption and autoscaling; see [worker recovery](WORKER-RECOVERY-DESIGN.md) and [durable dispatch limits](DURABLE-DISPATCH.md).
 
 ## Related components
 
@@ -79,3 +76,7 @@ Worker shutdown allows 20 seconds to drain while active execution leases renew. 
 | KEDA admission webhook | Validates KEDA resources |
 | ScaledJob | Alternative for creating Kubernetes Jobs instead of scaling long-running worker Deployments |
 | TriggerAuthentication / ClusterTriggerAuthentication | References credentials for scalers within a namespace or across namespaces |
+
+## Repeatable local installation
+
+Use dev/k8s.py addons with the chosen cluster and namespace. It installs KEDA into scheduler-system and adjusts the Redis service address to the application namespace. NetworkPolicy permits only its operator to query Redis. The worker HPA has a 60-second scale-down stabilization window and removes at most one replica every 30 seconds; this limits churn while shutdown drains work. Hosted TLS/authenticated Redis needs a matching TriggerAuthentication and verified TLS scaler configuration; the local no-auth trigger must not be copied unchanged.

@@ -3,7 +3,7 @@
 > Start with the [local platform guide](docs/LOCAL-PLATFORM.md): persistent services, real OIDC login, administrator-created teams, and owner-managed applications and keys. Existing installations must follow the [migration guide](docs/TEAM-ACCESS.md). Job endpoints require a session or application key.
 
 
-A distributed job scheduling system built with Go microservices, deployed on Kubernetes (kind). Supports no-op and approved HTTP jobs, with a trusted shell opt-in, retry logic, a dead-letter queue, autoscaling via KEDA, and a full observability stack with Prometheus and Grafana.
+A distributed job scheduler built with Go, PostgreSQL and Redis Streams. It provides durable dispatch and recovery, approved HTTP jobs, independent signed callbacks, team access, a dashboard, and Kubernetes deployment with KEDA, Prometheus and retained logs.
 
 ---
 
@@ -33,7 +33,7 @@ A distributed job scheduling system built with Go microservices, deployed on Kub
 
 ## Quick Start (Local Platform)
 
-Install Docker with Compose v2 (or a compatible container engine). Go 1.25 and Node.js 20+ are needed only for development outside the built containers.
+Install Docker with Compose v2 (or a compatible container engine). Go 1.27.5 and Node.js 22+ are needed only for development outside the built containers.
 
 ```sh
 git clone https://github.com/aditya-130103/distributed-job-scheduler.git
@@ -58,7 +58,7 @@ make platform-down   # stop while preserving data
 make platform-up     # rebuild/start with the same named volumes
 ```
 
-PostgreSQL, Redis AOF and Keycloak's PostgreSQL data persist across restarts. Infrastructure secrets live in ignored .local/platform.env. This local profile uses loopback HTTP; hosting requires TLS and further execution/network hardening.
+PostgreSQL, Redis AOF and Keycloak's PostgreSQL data persist across restarts. Infrastructure secrets live in ignored .local/platform.env. This Compose profile uses loopback HTTP; the [Kubernetes guide](docs/KUBERNETES.md) provides HTTPS and enforced network isolation.
 
 Generate a key in Team Settings, store it securely as SCHEDULER_API_KEY, then submit:
 
@@ -126,7 +126,7 @@ flowchart LR
 
 The outbox preserves publication obligations for new work, execution retries, and recovered worker leases while PostgreSQL remains intact. External effects are not exactly-once; HTTP receivers must honor the stable Idempotency-Key to deduplicate retries. Callbacks use their own stable event ID for receiver deduplication. Legacy running rows without leases and historical callbacks without delivery records require manual handling. Dispatch, delivery inspection, and execution recovery have separate timing controls.
 
-See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000012 using the [staged ownership procedure](docs/TEAM-ACCESS.md#existing-installation-staged-migration) before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
+See [architecture](docs/ARCHITECTURE.md), [validation and upgrade instructions](docs/DURABLE-DISPATCH.md), and [remaining work](TODO.md). Drain/stop older workers and apply migrations through 000014 using the [staged ownership procedure](docs/TEAM-ACCESS.md#existing-installation-staged-migration) before starting updated API/workers/notifiers. Stop old Redis notifiers before switching to durable delivery; see the [notification upgrade procedure](docs/WEBHOOK-DELIVERY.md#upgrade-and-rollback).
 
 ### Services
 
@@ -157,215 +157,26 @@ The default destination list is empty: only no-op jobs without callbacks are ava
 
 ---
 
-## Prerequisites
+## Kubernetes deployment
 
-| Tool | Version | Notes |
-|---|---|---|
-| Docker Desktop | latest | **Disable** Docker VMM Beta — breaks `kind load` |
-| kind | ≥ 0.24 | `brew install kind` |
-| kubectl | ≥ 1.28 | `brew install kubectl` |
-| helm | ≥ 3.14 | `brew install helm` |
-| Go | ≥ 1.25 | Only needed for local dev |
-
-> **Docker VMM Beta** (Docker Desktop → Settings → Beta Features) must be **off**. When enabled, `buildx` writes images to an isolated VM store that `kind load docker-image` cannot access. With it off, use `DOCKER_BUILDKIT=0 docker build` (legacy builder) to write to the standard daemon store.
-
----
-
-## First-Time Setup
-
-### 1. Create the kind cluster
+Use the [deployment guide](docs/KUBERNETES.md) for local/hosted profiles, isolation, HTTPS/OIDC, connection budgets and migration-first releases. Reuse an existing healthy cluster when possible; kindnet replacement is restricted to an explicitly selected empty cluster.
 
 ```bash
-kind create cluster --name multi-node-cluster --config k8s/kind-config.yaml
+python3 dev/k8s.py bootstrap
+python3 dev/k8s.py build --tag demo-1
+python3 dev/k8s.py deploy --tag demo-1
+python3 dev/k8s.py addons
 ```
 
-The config creates 2 control-plane nodes + 6 workers. The primary control-plane node maps host ports 80 and 443 for future ingress use.
+The local dashboard is https://dashboard.scheduler.127.0.0.1.sslip.io:8443. Its local CA requires explicit trust. Deployment creates infrastructure credentials but no business users or teams. Applications use the same HTTPS origin with /api/jobs and a scoped Bearer key.
 
-Export kubeconfig after creation (also needed after every Docker Desktop restart that changes the API server port):
-
-```bash
-kind export kubeconfig --name multi-node-cluster
-```
-
-Verify:
-
-```bash
-kubectl get nodes
-# should show 2 control-plane + 6 worker nodes
-```
-
-### 2. Install KEDA
-
-KEDA CRDs and the operator must be installed before any app manifests (the ScaledObject CRD must exist):
-
-```bash
-kubectl apply --server-side \
-  -f https://github.com/kedacore/keda/releases/download/v2.16.0/keda-2.16.0.yaml
-```
-
-Wait for KEDA pods:
-
-```bash
-kubectl get pods -n keda
-```
-
-### 3. Install Prometheus + Grafana
-
-```bash
-helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
-helm repo update
-helm install prometheus prometheus-community/kube-prometheus-stack --namespace monitoring --create-namespace
-```
-
-The default install sets `serviceMonitorSelector: {matchLabels: {release: prometheus}}`. All ServiceMonitor files in this repo already carry that label — targets will appear as `ACTIVE (up)` automatically.
-
-Apply the Grafana dashboard ConfigMap:
-
-```bash
-kubectl apply -f k8s/config/grafana-dashboard-configmap.yaml
-```
-
-Wait for monitoring stack:
-
-```bash
-kubectl get pods -n monitoring
-```
-
----
-
-## Building Images
-
-All images must be built with `DOCKER_BUILDKIT=0` (legacy builder) so they land in the standard Docker daemon store where `kind load` can find them.
-
-Run these commands from the repository root. Go service builds use the backend context so they include the shared execution policy module.
-
-```bash
-DOCKER_BUILDKIT=0 docker build -t db:v2 backend/db
-DOCKER_BUILDKIT=0 docker build -f backend/api-service/Dockerfile -t api-service:v3 backend
-DOCKER_BUILDKIT=0 docker build -f backend/worker-service/Dockerfile -t worker-service:v2 backend
-DOCKER_BUILDKIT=0 docker build -f backend/notifier-service/Dockerfile -t notifier-service:v1 backend
-DOCKER_BUILDKIT=0 docker build -t frontend:v3 frontend/dashboard
-```
-
-The dashboard uses a same-origin API proxy; configure its server-side `API_URL` at runtime. Browser requests do not require a baked-in API address.
-
----
-
-## Loading Images into kind
-
-After building, load every image into all cluster nodes:
-
-```bash
-kind load docker-image \
-  db:v2 \
-  api-service:v3 \
-  worker-service:v2 \
-  notifier-service:v1 \
-  frontend:v3 \
-  --name multi-node-cluster
-```
-
-Verify an image is present on a node:
-
-```bash
-docker exec multi-node-cluster-worker \
-  crictl images | grep api-service
-```
-
----
-
-## Deploying to Kubernetes
-
-For a fresh install, apply everything in order. Check `kubectl get storageclass` for a working default storage provisioner first. Existing Deployment-based stores require the [backup and cutover procedure](docs/PERSISTENCE.md#upgrade-an-existing-installation-first); applying StatefulSets does not migrate their data or remove the old Deployments.
-
-```bash
-# 1. ConfigMap and Secrets
-kubectl apply -f k8s/config/configmap.yaml
-kubectl apply -f k8s/config/secrets.yaml
-
-# 2. Stateful dependencies
-kubectl apply -f k8s/services/postgres.yaml
-kubectl apply -f k8s/services/redis.yaml
-kubectl apply -f k8s/deployments/postgres.yaml
-kubectl apply -f k8s/deployments/redis.yaml
-
-# 3. Wait for both stores and their persistent volumes
-kubectl rollout status statefulset/postgres --timeout=300s
-kubectl rollout status statefulset/redis --timeout=300s
-kubectl get pvc data-postgres-0 data-redis-0
-
-# 4. Run DB migrations
-kubectl apply -f k8s/jobs/db-migration.yaml
-kubectl wait --for=condition=complete job/db-migration --timeout=60s
-
-# 5. Application services
-kubectl apply -f k8s/deployments/api-service.yaml
-kubectl apply -f k8s/services/api-service.yaml
-kubectl apply -f k8s/deployments/worker-service.yaml
-kubectl apply -f k8s/services/worker-notifier-services.yaml
-kubectl apply -f k8s/deployments/notifier-service.yaml
-kubectl apply -f k8s/deployments/frontend.yaml
-kubectl apply -f k8s/services/ # picks up any remaining service files
-
-# 6. KEDA autoscaler
-kubectl apply -f k8s/keda/scaled-object.yaml
-
-# 7. Prometheus ServiceMonitors
-kubectl apply -f k8s/prometheus/
-```
-
-Check everything is running:
-
-```bash
-kubectl get pods
-# NAME                                READY   STATUS
-# api-service-xxx                     1/1     Running
-# worker-service-xxx                  1/1     Running
-# notifier-service-xxx                1/1     Running
-# frontend-xxx                        1/1     Running
-# postgres-0                          1/1     Running
-# redis-0                             1/1     Running
-```
-
----
-
-## Accessing the Services
-
-All access from your host goes through `kubectl port-forward`. Start all forwards in separate terminals (or background them):
-
-```bash
-# Dashboard
-kubectl port-forward svc/frontend 3000:3000
-
-# API service (also needed by the frontend bundle)
-kubectl port-forward svc/api-service 3001:3001
-
-# Prometheus
-kubectl port-forward -n monitoring svc/prometheus-kube-prometheus-prometheus 9090:9090
-
-# Grafana
-kubectl port-forward -n monitoring svc/prometheus-grafana 3002:80
-```
-
-| URL | What |
-|---|---|
-| http://localhost:3000 | Dashboard UI |
-| http://localhost:3001 | API service (REST) |
-| http://localhost:9090 | Prometheus |
-| http://localhost:3002 | Grafana (admin / see password below) |
-
-Get the Grafana admin password:
-
-```bash
-kubectl get secret -n monitoring prometheus-grafana \
-  -o jsonpath='{.data.admin-password}' | base64 -d
-```
+See [production readiness](docs/PRODUCTION-READINESS.md), [private monitoring and logs](docs/OPERATIONS.md) and [load validation](docs/LOAD-VALIDATION.md). PVCs preserve runtime data across pod replacement; backups and node-loss recovery remain deferred.
 
 ---
 
 ## API Reference
 
-Base URL: `http://localhost:3001`
+Local Kubernetes base URL: `https://dashboard.scheduler.127.0.0.1.sslip.io:8443/api`. Direct API development uses its configured local port. Requests below require a scoped application Bearer key or a dashboard session.
 
 ### Create a job
 
@@ -501,14 +312,14 @@ Each Go service exposes metrics internally: API on 9090, worker/notifier on 9091
 | `stream_maintenance_events_total` | worker-service | Quarantine, acknowledgement, deletion, skip and error outcomes by stream |
 | `http_request_duration_seconds` | api-service | Histogram by method/path/status |
 
-ServiceMonitor resources in `k8s/prometheus/` configure scraping. The `release: prometheus` label on each ServiceMonitor matches the default kube-prometheus-stack selector.
+The local addon stack installs private Prometheus scraping, alert rules, Loki and Fluent Bit. See [operations](docs/OPERATIONS.md) for due backlog/age, worker/notifier slots, pool metrics, retained-log queries and operator access. The ServiceMonitor examples in `k8s/prometheus/` support installations that already use Prometheus Operator.
 
 Outbox backlog gauges report the same database state from every API replica; aggregate them with `max` rather than `sum`.
 Their count and age include intentionally scheduled waits, so they do not measure ready-work delay. Lifecycle counters are best-effort observations after confirmed commit; PostgreSQL remains authoritative for exact reconciliation. See [metric contracts and rollout](docs/LIFECYCLE-METRICS.md).
 
 ### Grafana dashboard
 
-A pre-built dashboard is provisioned automatically via the ConfigMap in `k8s/config/grafana-dashboard-configmap.yaml`. Find it under **Dashboards → Distributed Job Scheduler**.
+An optional Grafana dashboard is available in `k8s/config/grafana-dashboard-configmap.yaml`. Install it into your existing Grafana setup and connect Prometheus. The local addon command does not install Grafana.
 
 Useful queries to try in Prometheus:
 
@@ -526,172 +337,33 @@ histogram_quantile(0.95, sum by (le, method, path) (rate(http_request_duration_s
 
 ---
 
-## Autoscaling (KEDA)
+## Autoscaling and releases
 
-The KEDA configuration targets unread consumer-group lag in the `jobs` Redis stream. Pending entries alone would hide waiting work now that execution slots are bounded. Live scaling with this change has not yet been benchmarked:
+KEDA scales bounded workers from Redis consumer-group unread lag. One HPA owns the worker Deployment; the CPU HPA is an alternative example. See [scaling decisions](docs/KEDA.md) and [experiments](docs/LOAD-VALIDATION.md).
 
-```yaml
-minReplicaCount: 1
-maxReplicaCount: 5
-triggers:
-  - type: redis-streams
-    metadata:
-      stream: jobs
-      consumerGroup: workers
-      lagCount: "10"               # target average unread backlog per replica
-      activationLagCount: "0"
-```
-
-Polling interval is 30s, cooldown 300s. To watch scaling in action:
-
-```bash
-kubectl get hpa --watch
-# or
-kubectl get pods -l app=worker-service --watch
-```
-
----
-
-## Redeploying After Changes
-
-For the first outbox upgrade, follow the [coordinated migration steps](docs/DURABLE-DISPATCH.md). Old workers cannot consume the new identifier-only messages; do not mix old and new binaries.
-
-The full loop for any service change:
-
-```bash
-# 1. Rebuild (example: api-service)
-DOCKER_BUILDKIT=0 docker build -f backend/api-service/Dockerfile -t api-service:v4 backend
-
-# 2. Load into kind
-kind load docker-image api-service:v4 --name multi-node-cluster
-
-# 3. Update the image tag in the deployment manifest
-#    k8s/deployments/api-service.yaml → image: api-service:v4
-
-# 4. Apply and wait
-kubectl apply -f k8s/deployments/api-service.yaml
-kubectl rollout status deployment/api-service
-```
-
-For the frontend, build from the repository root and configure the server-side `API_URL` in the deployment:
-
-```bash
-DOCKER_BUILDKIT=0 docker build -t frontend:v4 frontend/dashboard
-```
-
----
-
-## Recovering After Docker Desktop Restart
-
-kind clusters survive Docker restarts but the API server port changes. Run:
-
-```bash
-kind export kubeconfig --name multi-node-cluster
-kubectl get nodes   # verify connectivity
-```
-
-If etcd TLS handshake errors appear in the control-plane container logs, the cluster is unrecoverable without recreation:
-
-```bash
-kind delete cluster --name multi-node-cluster
-kind create cluster --name multi-node-cluster --config k8s/kind-config.yaml
-kind export kubeconfig --name multi-node-cluster
-# then redo: install KEDA, install Prometheus, build+load images, deploy
-```
-
----
+Build each changed release with a new image tag, then run dev/k8s.py deploy using that tag/profile. Migration must succeed before application rollout. Read [deployment operations](docs/KUBERNETES.md) before upgrades or runtime restarts.
 
 ## Backend checks
 
 `make test` runs race tests and vet across the Go modules. `make integration` requires disposable PostgreSQL and Redis fixtures and fails if they are unavailable. See [fixture setup and covered failure scenarios](docs/DURABLE-DISPATCH.md). GitHub Actions runs the integration target on pushes and pull requests.
 
-## Project Structure
+## Project structure
 
-```
-distributed-job-scheduler/
-├── backend/
-│   ├── api-service/        # Go REST API (port 3001)
-│   │   ├── main.go         # HTTP server, routes
-│   │   ├── handlers.go     # Request handlers + guarded edits/cancellation
-│   │   ├── submission.go   # Job + outbox transaction
-│   │   ├── outbox.go       # Retryable, fenced publication
-│   │   ├── recovery.go     # Delivery inspection, reservations, conditional repair
-│   │   ├── execution_recovery.go # Expired running leases and atomic retry/DLQ events
-│   │   ├── models.go       # Job struct
-│   │   ├── db.go           # PostgreSQL connection
-│   │   ├── redis.go        # Redis connection
-│   │   ├── metrics.go      # Prometheus counters/histograms
-│   │   └── Dockerfile
-│   ├── worker-service/     # Go job executor
-│   │   ├── main.go         # Redis stream consumer setup
-│   │   ├── consumer.go     # Bounded XREADGROUP slots and acknowledgement
-│   │   ├── jobs.go         # Atomic claims and outcome/outbox transactions
-│   │   ├── executor.go     # Task execution with deadlines
-│   │   ├── leases.go       # Heartbeat renewal and local ownership deadlines
-│   │   ├── db.go
-│   │   ├── redis.go
-│   │   ├── metrics.go
-│   │   └── Dockerfile
-│   ├── notifier-service/   # Go durable webhook sender
-│   │   ├── main.go
-│   │   ├── consumer.go
-│   │   ├── webhook.go
-│   │   ├── db.go
-│   │   ├── metrics.go
-│   │   └── Dockerfile
-│   ├── db/                 # DB migration runner
-│   │   ├── main.go         # golang-migrate entry point
-│   │   ├── migrations/
-│   │   │   ├── 000001_create_jobs_table.up.sql
-│   │   │   ├── 000002_add_error_message.up.sql
-│   │   │   ├── 000003_add_job_outbox.up.sql
-│   │   │   ├── 000003_add_job_outbox.down.sql
-│   │   │   ├── 000004_add_delivery_inspection.up.sql
-│   │   │   ├── 000004_add_delivery_inspection.down.sql
-│   │   │   ├── 000005_add_execution_leases.up.sql
-│   │   │   ├── 000005_add_execution_leases.down.sql
-│   │   │   ├── 000006_add_webhook_deliveries.up.sql
-│   │   │   └── 000006_add_webhook_deliveries.down.sql
-│   │   └── Dockerfile
-│   └── docker-compose.yaml # Local dev (no k8s)
-├── frontend/
-│   └── dashboard/          # Next.js 16 app
-│       ├── app/
-│       │   ├── page.tsx            # Dashboard home
-│       │   ├── layout.tsx          # Root layout + sidebar
-│       │   ├── jobs/page.tsx       # All jobs list
-│       │   ├── jobs/new/page.tsx   # Submit job form
-│       │   ├── jobs/[id]/page.tsx  # Job detail
-│       │   ├── components/         # Reusable UI components
-│       │   └── lib/                # API client + types
-│       └── Dockerfile
-├── k8s/
-│   ├── kind-config.yaml            # 2 control-plane + 6 worker nodes
-│   ├── config/
-│   │   ├── configmap.yaml          # DB_HOST, REDIS_HOST, etc.
-│   │   ├── secrets.yaml            # DB credentials
-│   │   └── grafana-dashboard-configmap.yaml
-│   ├── deployments/                # Application Deployments and data-store StatefulSets
-│   ├── services/                   # Standalone Service manifests
-│   ├── jobs/
-│   │   └── db-migration.yaml       # One-shot migration Job
-│   ├── keda/
-│   │   └── scaled-object.yaml      # KEDA ScaledObject for worker
-│   ├── prometheus/
-│   │   ├── api-service-monitor.yaml
-│   │   ├── worker-notifier-monitors.yaml
-│   │   └── grafana-dashboard.json
-│   ├── hpa/
-│   │   └── worker-service-hpa.yaml
-│   └── monitoring/                 # metrics-server manifests
-└── docs/
-    ├── ARCHITECTURE.md
-    ├── PROMETHEUS-GRAFANA.md
-    ├── KEDA.md
-    └── ...
-```
-
----
+| Directory | Purpose |
+| --- | --- |
+| backend/api-service | Authenticated API, outbox dispatch, delivery/execution recovery |
+| backend/worker-service | Bounded consumers, execution leases, retries and stream cleanup |
+| backend/notifier-service | Durable signed webhook delivery |
+| backend/db | Migration runner and schema history |
+| backend/storeconfig | Shared bounded connection and verified TLS configuration |
+| backend/servicehealth | Probe and graceful shutdown lifecycle |
+| backend/executionpolicy, circuitbreaker, webhooks | Shared execution security, destination circuits and signing |
+| frontend/dashboard | Next.js dashboard and authenticated same-origin proxy |
+| k8s/base, overlays, storage, identity | Shared applications and local/hosted profiles |
+| k8s/observability, platform, keda | Private monitoring/logs, ingress and autoscaling |
+| dev | Local Compose and Kubernetes lifecycle commands |
+| test/platform | Disposable browser, fault and measured scaling checks |
+| docs | Design decisions, contracts, operation and validation |
 
 ### Verified callbacks
 

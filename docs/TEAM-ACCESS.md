@@ -115,7 +115,7 @@ The runner refuses unstaged upgrades over unmapped jobs before making migration 
 | Dashboard API_URL | Fixed internal API origin; never browser configuration or caller input |
 | METRICS_ADDR | Private API metrics listener, default :9090; excluded from dashboard proxy/ingress |
 
-Set the actual origin/issuer/client in k8s/config/configmap.yaml. Supply a scheduler-auth Secret containing OIDC_CLIENT_SECRET when needed; no secret is committed. Supply scheduler-dashboard-tls before using the HTTPS ingress. Browser routes go to Next.js; its proxy forwards only allowed paths/methods and selected headers. There is no global privileged dashboard key or wildcard CORS exemption.
+Set the actual origin/issuer/client in k8s/base/config/configmap.yaml. Supply a scheduler-auth Secret containing OIDC_CLIENT_SECRET when needed; no secret is committed. Supply scheduler-dashboard-tls before using the HTTPS ingress. Browser routes go to Next.js; its proxy forwards only allowed paths/methods and selected headers. There is no global privileged dashboard key or wildcard CORS exemption.
 
 Run migrations to 000008 before API startup. Existing clusters use the same 7 → explicit mapping → 8 maintenance procedure with separate migration Jobs (Job pod specs are immutable). ServiceMonitor targets the metrics port 9090. Keep stores and metrics internal; NetworkPolicy and database role separation remain separate hardening work.
 

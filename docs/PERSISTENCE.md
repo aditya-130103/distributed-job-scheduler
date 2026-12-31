@@ -35,8 +35,8 @@ Compose: use the root `docker-compose.yaml` for the full stack or `backend/docke
 Kubernetes: check `kubectl get storageclass` for a working default provisioner before following [the deployment guide](KUBERNETES.md). If there is no default, set `storageClassName` in both claim templates to your provisioner's class before first apply. A PVC stuck Pending needs storage provisioning, not application restarts. Claim-template changes on an existing StatefulSet usually require a planned migration; they are not a general volume-resize mechanism.
 
 ```bash
-kubectl apply -f k8s/services/postgres.yaml -f k8s/services/redis.yaml
-kubectl apply -f k8s/deployments/postgres.yaml -f k8s/deployments/redis.yaml
+kubectl apply -f k8s/storage/postgres-service.yaml -f k8s/storage/redis-service.yaml
+kubectl apply -f k8s/storage/postgres.yaml -f k8s/storage/redis.yaml
 kubectl rollout status statefulset/postgres --timeout=300s
 kubectl rollout status statefulset/redis --timeout=300s
 kubectl get pvc data-postgres-0 data-redis-0
@@ -129,8 +129,8 @@ Validation used PostgreSQL 16 / Redis 7 Alpine containers through Docker Compose
 | Ordinary Compose down/up | Volumes reused and recorded data retained |
 | PostgreSQL custom-format dump into a fresh database | Restored job/outbox records matched the source |
 | Redis RDB import, AOF rewrite, and AOF-enabled recreation | Stream entries, group progress, and pending-entry state matched the snapshot |
-| Live Kubernetes pod/PVC replacement | Not run: no local cluster/context configured |
+| Live Kubernetes pod/PVC replacement | Passed in scheduler-check on the existing four-node kind cluster: both stores received new pod UIDs, PVC UIDs stayed unchanged, PostgreSQL jobs and Redis marker/stream/group pending state survived |
 
 Use disposable stores for destructive drills, not a running demo or shared deployment. Validate the Compose configs, Kubernetes resource schemas, database dump/restore, and persistence across replacement. On a disposable Kubernetes install, insert a known job/outbox pair and Redis stream entry/group, record PVC UIDs, delete only `postgres-0` and `redis-0`, wait for replacement readiness, and confirm the same PVC UIDs and records. Do not delete PVCs to test pod replacement.
 
-Storage configuration is not evidence of heavy-load capacity or zero data loss. Kubernetes pod/PVC replacement, node loss, restore time/data-loss objectives, scheduled off-host backups, alerts, and production HA require separate validation. [Redis stream cleanup](STREAM-CLEANUP.md) removes eligible old entries; protected backlog can still fill Redis. PostgreSQL outbox/history/quarantine retention remains open.
+Storage configuration is not evidence of heavy-load capacity or zero data loss. Pod replacement is validated; node loss, restore time/data-loss objectives, scheduled off-host backups and production HA remain separate work. Operational alerts are described in [operations](OPERATIONS.md). [Redis stream cleanup](STREAM-CLEANUP.md) removes eligible old entries; protected backlog can still fill Redis. PostgreSQL outbox/history/quarantine retention remains open.

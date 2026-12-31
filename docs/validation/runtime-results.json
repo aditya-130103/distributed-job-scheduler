@@ -1,0 +1,13 @@
+{
+  "runtime_suite": {
+    "reconciled_completed": 28,
+    "reconciled_expected_failed": 2,
+    "worker_recovery_seconds": 36.1,
+    "pvc_uids_preserved": true,
+    "accepted_count": 30
+  },
+  "connection_cleanup_regression": {
+    "worker_recovery_seconds": 36.3,
+    "dead_worker_connections_released": true
+  }
+}
