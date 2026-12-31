@@ -4,7 +4,7 @@ A checked item completes the action stated: configuring a manifest does not comp
 
 ## Destination circuit breakers (S07/S08/S14)
 
-Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). Application probes and graceful termination are also implemented and validated in containers and kind. Next: deployment isolation, followed by hosted configuration and measured scaling. PostgreSQL retention and off-host backups remain open.
+Implemented and locally validated. See [design and validation](docs/CIRCUIT-BREAKERS.md). Application probes and graceful termination are also implemented and validated in containers and kind. Next: deployment isolation, followed by repeatable configuration, observability and measured scaling. See the [active production-readiness plan](docs/PRODUCTION-READINESS.md). PostgreSQL retention remains open. Backup automation and new restore drills are deferred; existing persistence and completed validation remain in place.
 
 - [x] Define circuit identity for approved destinations, with separate job and callback traffic; classify outage signals and define cooldown, half-open probes and maximum deferral age
 - [x] Coordinate state and expiring probe ownership across worker/notifier replicas; define behavior when the coordination store is unavailable
@@ -104,8 +104,9 @@ Guides: [persistence and recovery](docs/PERSISTENCE.md), [application health and
 - [ ] Package local/hosted deployment configuration with release images and consistent migration procedures
 - [ ] Install and validate ingress/TLS, DNS and OIDC redirects in kind
 - [ ] Test KEDA scale-up/down, worker disruption and database pool limits at maximum replicas
-- [ ] Validate Kubernetes pod replacement reuses PVCs; exercise node loss and measure restore objectives
-- [ ] Automate off-host PostgreSQL backups and recurring restore drills; select the hosted storage/HA strategy
+- [ ] Validate PostgreSQL/Redis pod replacement reuses existing Kubernetes PVCs and preserves data
+- [ ] **Deferred:** new local/off-host backup automation, S3-compatible destination selection and recurring restore drills
+- [ ] **Deferred with disaster recovery:** exercise node/disk loss, measure restore objectives and select hosted storage/HA strategy
 
 ## Release checks (S16)
 
