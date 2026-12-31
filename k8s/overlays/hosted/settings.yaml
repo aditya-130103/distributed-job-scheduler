@@ -1,0 +1,15 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+data:
+  DEPLOYMENT_ENV: hosted
+  DB_SSLMODE: verify-full
+  REDIS_TLS: 'true'
+  DB_HOST: REPLACE_DATABASE_HOST
+  REDIS_HOST: REPLACE_REDIS_HOST
+  REDIS_PORT: '6380'
+  AUTH_PUBLIC_URL: https://REPLACE_DASHBOARD_HOST
+  OIDC_ISSUER_URL: https://REPLACE_IDENTITY_HOST
+  OIDC_CLIENT_ID: scheduler-dashboard

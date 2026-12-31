@@ -1,0 +1,125 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ingress-upstream-tls
+  namespace: scheduler-system
+data:
+  transport.yaml: |
+    http:
+      serversTransports:
+        identity:
+          serverName: keycloak
+          rootCAs: [/trust/ca.crt]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: traefik
+  namespace: scheduler-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: scheduler-ingress
+rules:
+  - apiGroups: [""]
+    resources: [services, secrets, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, ingressclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses/status]
+    verbs: [update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: scheduler-ingress
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: scheduler-ingress
+subjects:
+  - kind: ServiceAccount
+    name: traefik
+    namespace: scheduler-system
+---
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: traefik
+spec:
+  controller: traefik.io/ingress-controller
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: traefik
+  namespace: scheduler-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: traefik}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: traefik}
+    spec:
+      serviceAccountName: traefik
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: traefik
+          image: traefik:v3.8.3
+          args:
+            - --providers.kubernetesingress=true
+            - --providers.kubernetesingress.ingressclass=traefik
+            - --providers.file.directory=/etc/traefik/dynamic
+            - --entrypoints.web.address=:8000
+            - --entrypoints.websecure.address=:8443
+            - --entrypoints.web.http.redirections.entrypoint.to=websecure
+            - --entrypoints.web.http.redirections.entrypoint.scheme=https
+            - --serverstransport.rootcas=/trust/ca.crt
+            - --ping=true
+            - --entrypoints.traefik.address=:8080
+            - --accesslog=true
+            - --accesslog.format=json
+            - --accesslog.fields.headers.defaultmode=drop
+            - --accesslog.fields.names.RequestPath=drop
+          ports:
+            - {name: web, containerPort: 8000}
+            - {name: websecure, containerPort: 8443}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: trust, mountPath: /trust, readOnly: true}
+            - {name: upstream-tls, mountPath: /etc/traefik/dynamic, readOnly: true}
+          readinessProbe:
+            httpGet: {path: /ping, port: 8080}
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 500m, memory: 128Mi}
+      volumes:
+        - name: upstream-tls
+          configMap: {name: ingress-upstream-tls}
+        - name: trust
+          secret: {secretName: scheduler-trust}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: traefik
+  namespace: scheduler-system
+spec:
+  type: NodePort
+  selector: {app.kubernetes.io/name: traefik}
+  ports:
+    - {name: web, port: 80, targetPort: web, nodePort: 30080}
+    - {name: websecure, port: 443, targetPort: websecure, nodePort: 30443}

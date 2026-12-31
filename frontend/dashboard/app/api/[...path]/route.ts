@@ -38,6 +38,7 @@ async function proxy(
     return Response.json({ error: "route not found" }, { status: 404 });
   const headers = new Headers();
   for (const name of [
+    "authorization",
     "cookie",
     "origin",
     "x-csrf-token",
@@ -47,7 +48,7 @@ async function proxy(
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
-  // Fixed destination; Go authenticates the original user session.
+  // Fixed destination; Go authenticates the session or scoped application key.
   let body: Uint8Array | undefined;
   if (request.method !== "GET" && request.method !== "HEAD" && request.body) {
     const reader = request.body.getReader();
@@ -89,7 +90,7 @@ async function proxy(
     });
     const output = new Headers({
       "Cache-Control": "private, no-store",
-      Vary: "Cookie",
+      Vary: "Cookie, Authorization",
       "Referrer-Policy": "no-referrer",
     });
     for (const name of [

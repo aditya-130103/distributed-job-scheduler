@@ -1,0 +1,269 @@
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: identity-db
+spec:
+  serviceName: identity-db
+  replicas: 1
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app: identity-db
+  template:
+    metadata:
+      labels:
+        app: identity-db
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+      - name: identity-db
+        image: postgres:16-alpine
+        ports:
+        - containerPort: 5432
+        env:
+        - name: PGDATA
+          value: "/var/lib/postgresql/data/pgdata"
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: identity-db-secret
+              key: DB_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: identity-db-secret
+              key: DB_PASSWORD
+        - name: POSTGRES_DB
+          value: keycloak
+        volumeMounts:
+        - name: data
+          mountPath: "/var/lib/postgresql/data"
+        - name: tmp
+          mountPath: "/tmp"
+        - name: run
+          mountPath: "/var/run/postgresql"
+        startupProbe:
+          exec:
+            command:
+            - sh
+            - "-c"
+            - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 60
+        readinessProbe:
+          exec:
+            command:
+            - sh
+            - "-c"
+            - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+          periodSeconds: 5
+          timeoutSeconds: 3
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi
+      - name: run
+        emptyDir: {}
+  volumeClaimTemplates:
+  - metadata:
+      name: data
+    spec:
+      accessModes:
+      - ReadWriteOnce
+      resources:
+        requests:
+          storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: keycloak
+  template:
+    metadata:
+      labels:
+        app: keycloak
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: keycloak
+        image: quay.io/keycloak/keycloak:26.8.4
+        args:
+        - start
+        - "--import-realm"
+        ports:
+        - name: https
+          containerPort: 8443
+        envFrom:
+        - secretRef:
+            name: identity-config
+        - configMapRef:
+            name: identity-settings
+        env:
+        - name: KC_DB
+          value: postgres
+        - name: KC_DB_URL
+          value: jdbc:postgresql://identity-db:5432/keycloak
+        - name: KC_HTTPS_CERTIFICATE_FILE
+          value: "/tls/tls.crt"
+        - name: KC_HTTPS_CERTIFICATE_KEY_FILE
+          value: "/tls/tls.key"
+        - name: KC_BOOTSTRAP_ADMIN_USERNAME
+          value: admin
+        - name: JAVA_OPTS_KC_HEAP
+          value: "-Xms64m -Xmx256m"
+        - name: KC_PROXY_HEADERS
+          value: xforwarded
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tls
+          mountPath: "/tls"
+          readOnly: true
+        - name: realm
+          mountPath: "/opt/keycloak/data/import"
+          readOnly: true
+        startupProbe:
+          tcpSocket:
+            port: https
+          periodSeconds: 5
+          failureThreshold: 60
+        readinessProbe:
+          httpGet:
+            scheme: HTTPS
+            port: https
+            path: "/realms/scheduler/.well-known/openid-configuration"
+          periodSeconds: 10
+        resources:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            cpu: '1'
+            memory: 1Gi
+      volumes:
+      - name: tls
+        secret:
+          secretName: identity-tls
+          defaultMode: 288
+      - name: realm
+        configMap:
+          name: identity-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+spec:
+  selector:
+    app: keycloak
+  ports:
+  - name: https
+    port: 8443
+    targetPort: 8443
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: identity-db
+spec:
+  selector:
+    app: identity-db
+  ports:
+  - name: postgres
+    port: 5432
+    targetPort: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: identity
+spec:
+  podSelector:
+    matchLabels:
+      app: keycloak
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: api-service
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: scheduler-system
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: traefik
+    ports:
+    - port: 8443
+      protocol: TCP
+  egress:
+  - to:
+    - podSelector:
+        matchLabels:
+          app: identity-db
+    ports:
+    - port: 5432
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: identity-database
+spec:
+  podSelector:
+    matchLabels:
+      app: identity-db
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: keycloak
+    ports:
+    - port: 5432
+      protocol: TCP

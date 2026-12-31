@@ -1,0 +1,12 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: private-observability}
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [prometheus, loki]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: fluent-bit}}
+      ports: [{port: 3100, protocol: TCP}]

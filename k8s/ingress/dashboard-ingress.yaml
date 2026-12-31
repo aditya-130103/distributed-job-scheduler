@@ -1,3 +1,5 @@
+# Hosted nginx example; the local CLI creates Traefik HTTPS routes instead.
+# Provision real DNS/TLS and adjust the frontend NetworkPolicy for this controller.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

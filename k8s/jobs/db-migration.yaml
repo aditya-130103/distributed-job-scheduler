@@ -1,3 +1,4 @@
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -5,7 +6,7 @@ metadata:
   labels:
     app: db-migration
 spec:
-  backoffLimit: 3
+  backoffLimit: 0
   template:
     metadata:
       labels:
@@ -13,34 +14,44 @@ spec:
     spec:
       restartPolicy: OnFailure
       containers:
-        - name: db
-          image: db-migration:v1
-          imagePullPolicy: Never
-          env:
-            - name: DB_USER
-              valueFrom:
-                secretKeyRef:
-                  name: db-secret
-                  key: DB_USER
-            - name: DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: db-secret
-                  key: DB_PASSWORD
-            - name: DB_NAME
-              valueFrom:
-                configMapKeyRef:
-                  name: app-config
-                  key: DB_NAME
-            - name: DB_HOST
-              valueFrom:
-                configMapKeyRef:
-                  name: app-config
-                  key: DB_HOST
-            - name: DB_PORT
-              valueFrom:
-                configMapKeyRef:
-                  name: app-config
-                  key: DB_PORT
-            # For legacy cutover only: add MIGRATION_TARGET="7" before first run.
-            # Remove it after explicit ownership mapping; see docs/TEAM-ACCESS.md.
+      - name: db
+        image: db-migration:v1
+        imagePullPolicy: IfNotPresent
+        env:
+        - name: DB_MAX_CONNS
+          value: '2'
+        envFrom:
+        - configMapRef:
+            name: app-config
+        - secretRef:
+            name: db-secret
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tmp
+          mountPath: "/tmp"
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 500m
+            memory: 128Mi
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: tmp
+        emptyDir:
+          sizeLimit: 32Mi
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400

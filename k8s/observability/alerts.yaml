@@ -1,0 +1,45 @@
+groups:
+  - name: scheduler
+    rules:
+      - alert: SchedulerMetricsUnavailable
+        expr: absent(up{job="scheduler",app="api-service"}) or max(up{job="scheduler",app="api-service"}) == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: Scheduler API metrics are unavailable
+          description: Check pods, readiness, discovery and monitoring NetworkPolicies before interpreting backlog gauges.
+      - alert: SchedulerSnapshotStale
+        expr: time() - max(scheduler_snapshot_timestamp_seconds) > 60
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Durable backlog measurements are stale
+          description: Check PostgreSQL reachability, pool acquisition and metrics.snapshot_failed logs.
+      - alert: SchedulerJobOverdue
+        expr: max(queue_oldest_ready_seconds) > 120
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Due jobs have waited more than two minutes
+          description: Check active slots, outbox age, Redis health and worker readiness. Future retries are excluded.
+      - alert: SchedulerCallbackOverdue
+        expr: max(callbacks_oldest_ready_seconds) > 120
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Due callbacks have waited more than two minutes
+          description: Check notifier slots, signing keys, destination policies and circuit state.
+      - alert: SchedulerPublicationStalled
+        expr: max(outbox_oldest_pending_seconds) > 60
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: Outbox publication is falling behind
+          description: Check Redis connectivity and outbox publication failure logs. Accepted work remains in PostgreSQL.
+      - alert: SchedulerPoolPressure
+        expr: database_pool_connections{state="acquired"} / ignoring(state) database_pool_connections{state="limit"} > 0.9
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: A scheduler process is near its database connection limit
+          description: Inspect slow queries and pool acquisition delays before increasing the total PostgreSQL connection budget.

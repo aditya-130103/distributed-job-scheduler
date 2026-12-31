@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: fluent-bit}
+data:
+  fluent-bit.conf: |
+    [SERVICE]
+        Flush 2
+        Log_Level warn
+        Parsers_File /fluent-bit/etc/parsers.conf
+        storage.path /buffers
+        storage.backlog.mem_limit 5M
+    [INPUT]
+        Name tail
+        Path /var/log/containers/*_SCHEDULER_NAMESPACE_*.log
+        Tag scheduler
+        multiline.parser cri, docker
+        DB /buffers/tail.db
+        Mem_Buf_Limit 5M
+        Skip_Long_Lines On
+        Read_from_Head True
+        storage.type filesystem
+    [OUTPUT]
+        Name loki
+        Match scheduler
+        Host loki.scheduler-system.svc
+        Port 3100
+        Labels namespace=SCHEDULER_NAMESPACE,source=containers
+        Line_Format json
+        Retry_Limit False
+        storage.total_limit_size 64M
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: fluent-bit}
+spec:
+  selector:
+    matchLabels: {app: fluent-bit}
+  template:
+    metadata:
+      labels: {app: fluent-bit}
+    spec:
+      automountServiceAccountToken: false
+      # A node log collector needs read-only host logs. This exception belongs
+      # in the operator namespace, never in the restricted application namespace.
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+      tolerations:
+        - {operator: Exists, effect: NoSchedule}
+      containers:
+        - name: fluent-bit
+          image: fluent/fluent-bit:5.2.2
+          args: [-c, /config/fluent-bit.conf]
+          resources:
+            requests: {cpu: 20m, memory: 24Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts:
+            - {name: logs, mountPath: /var/log, readOnly: true}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: buffers, mountPath: /buffers}
+      volumes:
+        - name: logs
+          hostPath: {path: /var/log, type: Directory}
+        - name: config
+          configMap: {name: fluent-bit}
+        - name: buffers
+          hostPath: {path: /var/lib/scheduler-log-buffers, type: DirectoryOrCreate}

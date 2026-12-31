@@ -5,3 +5,6 @@ scripts/
 
 # Persistent local platform settings contain generated infrastructure secrets.
 .local/
+__pycache__/
+*.pyc
+**/node_modules/

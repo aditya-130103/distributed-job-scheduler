@@ -20,7 +20,7 @@ RUN GOMEMLIMIT=256MiB GOMAXPROCS=2 go build -p 2 -o notifier-service .
 
 FROM alpine:3.23
 
-RUN apk add --no-cache ca-certificates && addgroup -S app && adduser -S -G app -u 10001 app
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates && addgroup -S app && adduser -S -G app -u 10001 app
 
 
 COPY --from=builder /src/notifier-service/notifier-service .
