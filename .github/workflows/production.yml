@@ -17,7 +17,7 @@ jobs:
     uses: ./.github/workflows/backend.yml
 
   platform:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +42,11 @@ jobs:
           kubectl kustomize k8s/overlays/local > /tmp/local.yaml
           kubectl kustomize k8s/overlays/hosted > /tmp/hosted.yaml
           kubectl kustomize k8s/observability > /tmp/observability.yaml
+      - name: Install browser runtime
+        working-directory: test/platform/browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
       - name: Create cluster with enforced NetworkPolicies
         run: python3 dev/k8s.py bootstrap --namespace scheduler-check
       - name: Build all release images
@@ -59,11 +64,6 @@ jobs:
         run: |
           python3 dev/k8s.py deploy --namespace scheduler-check --tag check-${{ github.run_number }}
           python3 dev/k8s.py deploy --namespace scheduler-check --tag check-${{ github.run_number }}
-      - name: Install browser runtime
-        working-directory: test/platform/browser
-        run: |
-          npm ci
-          npx playwright install --with-deps chromium
       - name: HTTPS login, isolation, PVC and runtime fault checks
         run: python3 test/platform/check.py
       - name: Install and verify private observability and autoscaling
