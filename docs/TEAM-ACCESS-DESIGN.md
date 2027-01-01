@@ -1,8 +1,13 @@
-# S01 — team access and application authentication plan
+# Team access and application authentication
 
-Status: **implemented; validation is recorded in [the operations guide](TEAM-ACCESS.md).** Ownership migrations 000007/000008 follow the S07 notification schema. [Requirements](REQUIREMENTS.md) describe the current authenticated API.
+Status: **implemented and locally validated**. Ownership migrations 000007/000008
+follow the durable-notification schema; migration 000009 adds platform
+administration, owner roles and access audit. [Requirements](REQUIREMENTS.md)
+describe the current authenticated API.
 
-The administration extension is [internal platform onboarding](PLATFORM-ONBOARDING.md): platform administrators create teams, and team owners manage applications, memberships and keys through the UI. The original viewer/operator implementation below is the baseline; the extension adds owner and platform-administrator capabilities in migration 000009.
+[Internal platform onboarding](PLATFORM-ONBOARDING.md) uses this model: platform
+administrators create teams, and team owners manage applications, memberships,
+keys and callback signing through the UI.
 
 ## Agreed product model
 
@@ -61,19 +66,23 @@ An identity-provider outage prevents new logins; existing valid scheduler sessio
 
 Application keys have a public lookup identifier and a cryptographically random secret. Store a cryptographic secret hash; show the raw secret once at issuance. Support multiple active keys during rotation, expiry, and revocation. Check active key/application/team state on each request initially; defer caching until measured because it introduces a revocation window. Reject ambiguous requests containing both a session cookie and application credentials rather than choosing one identity silently. Database/authentication errors fail closed with a service error, never anonymous access. Do not log keys, cookies, OAuth codes, or tokens.
 
-## Selected initial permissions
+## Permissions
 
-Use two fixed roles, with viewer as the default. Team-wide viewing does not implicitly grant mutation rights:
+Team roles are fixed and viewer is the default. Team-wide viewing does not
+implicitly grant mutation or administration rights:
 
-| Action | Team viewer | Team operator | Application key |
-|---|---|---|---|
-| List/read jobs and notification status | All applications in that team | All applications in that team | Own application only |
-| Submit a job | No | Into a selected application in that team | Own application, derived from key |
-| Edit eligible pending jobs / cancel pending jobs | No | Within that team | Own application |
-| Replay an exhausted notification | No | Within that team | Own application |
-| Add members, change roles, create applications, issue/revoke keys | Trusted operator CLI initially | Trusted operator CLI initially | No |
+| Action | Viewer | Operator | Owner | Application key |
+| --- | --- | --- | --- | --- |
+| Read jobs and notification status | Team | Team | Team | Own application |
+| Submit/edit/cancel eligible jobs | No | Team | Team | Own application |
+| Replay an exhausted notification | No | Team | Team | Own application |
+| Manage applications, members and keys | No | No | Team | No |
+| Create teams / assign first owner | Platform admin only | Platform admin only | Platform admin only | No |
 
-The CLI is an administrative tool with explicit database access, not an unauthenticated HTTP endpoint. No public signup-to-team assignment, invitation service, team administrator UI, or configurable permission engine is included initially. A user may be operator in Team A and viewer in Team B.
+The trusted CLI remains available for bootstrap and repair, but routine management
+uses the authenticated UI. There is no public signup-to-team assignment, invitation
+service or configurable permission engine. A user may be owner in Team A, operator
+in Team B and viewer in Team C.
 
 Removing membership prevents subsequent authorization for that team, even with an existing login session. Revoking a key prevents subsequent authentication. Already-authorized in-flight operations may complete; revocation does not retroactively undo effects. Disabling an application rejects new submissions, but its historical jobs remain visible to authorized team members. Already queued/running jobs and webhook obligations continue unless explicitly cancelled under existing job rules; credentials are not an execution cancellation mechanism.
 
@@ -83,7 +92,7 @@ Removing membership prevents subsequent authorization for that team, even with a
 |---|---|
 | teams | Stable ID, unique identifier/slug, name, lifecycle state |
 | users | Stable ID, unique (oidc_issuer, oidc_subject), profile fields, enabled state |
-| team_memberships | Unique (team_id, user_id), fixed viewer/operator role; no default membership on login |
+| team_memberships | Unique (team_id, user_id), fixed viewer/operator/owner role; no default membership on login |
 | applications | ID, team_id foreign key, name/slug unique within a team, enabled state; ownership immutable in v1 |
 | api_keys | Public key ID, application_id foreign key, secret hash, expiry, revocation and creation metadata; multiple keys per application |
 | user_sessions | Hashed opaque token, user ID, expiry/revocation metadata; no membership claims trusted indefinitely from a cookie |
@@ -95,9 +104,14 @@ Storing both team_id and application_id on jobs supports efficient team-wide que
 
 Submission atomically inserts the scoped job and outbox obligation as before. Human submission takes application_id as a requested destination and resolves its team under authorization. Machine submission derives both IDs from the key. Client-provided actor/owner fields cannot override either identity. Notification replay must not change the job's owner or the stable notification event ID.
 
-## API and query changes
+## API and query boundaries
 
-Add a typed principal and access scope to the API. Authenticate first, then resolve requested team/application selectors against current memberships or the key's fixed application. Request headers/query parameters are selectors, not evidence of authority. Reject missing/invalid credentials with 401, denied capabilities within an authorized scope with 403, and foreign/unknown team/application/job identifiers with the same 404 behavior. Dependency errors must remain 503 rather than looking like missing jobs.
+The API creates a typed principal and access scope. It authenticates first, then
+resolves requested team/application selectors against current memberships or the
+key's fixed application. Request headers/query parameters are selectors, not
+evidence of authority. Missing/invalid credentials return 401, denied capabilities
+within an authorized scope return 403, and foreign/unknown resources share 404
+behavior. Dependency errors remain 503 rather than looking like missing jobs.
 
 | Route / responsibility | Implemented behavior |
 |---|---|
@@ -112,40 +126,49 @@ Add a typed principal and access scope to the API. Authenticate first, then reso
 | Job list and dashboard summary | Bounded cursor-based results plus a scoped aggregate endpoint, so totals do not incorrectly count only a page of jobs |
 | Health and metrics | Minimal health endpoints may be public; metrics remain private/internal and never expose tenant data through a public auth exception |
 
-Perform ownership and applicable membership/capability checks within data queries, including conditional mutations. Remove raw unscoped lookups used by current conflict/exists helpers. Avoid loading a job first and filtering it afterward. All lists, totals, recent activity, running jobs, and error paths must share the authorization scope. No endpoint may fall back to returning all tenants when a scope/filter is missing.
+Ownership and applicable membership/capability checks happen within data queries,
+including conditional mutations. Lists, totals, recent activity, running jobs and
+error paths share the authorization scope. No endpoint falls back to all tenants
+when a selector is missing.
 
-Start with explicit scoped PostgreSQL queries and adversarial integration tests. Row-level security is an optional later defense requiring properly separated database roles and transaction-scoped context; it is not implicitly enabled by this plan. API-level ownership also does not isolate arbitrary shell execution or restrict outgoing network destinations.
+The implementation uses explicit scoped PostgreSQL queries and adversarial
+integration tests. Row-level security is an optional later defense requiring
+separated database roles and transaction-scoped context; it is not enabled.
+API-level ownership also does not replace execution policy or network isolation.
 
 Record authenticated actor kind/ID, team_id, application_id, and request_id in relevant lifecycle logs. IDs belong in logs, not unbounded Prometheus labels. No auth secrets enter a job payload, Redis envelope, or webhook body.
 
-## Dashboard changes
+## Dashboard behavior
 
-1. Add login/logout and a session-loading boundary; an authenticated user with no memberships sees a clear no-access state.
-2. Replace browser calls to localhost:3001 in app/lib/api.ts with same-origin requests through explicit server routes. Configure one fixed backend destination; never proxy a caller-supplied URL or identity header. Forward supported cookies/status/Set-Cookie deliberately and apply bounded request handling.
-3. Add shared team/application selection to the layout/navigation. List only authorized teams. Default to the first authorized team (or a still-authorized remembered choice) and All applications. Changing teams resets the application filter.
-4. Fetch scoped job lists, summaries, running jobs, and recent activity. Include user/session, team, application, and pagination in any client cache keys. Send private/no-store responses; do not use shared server caches for identity-dependent job data.
-5. Abort or ignore older requests and clear displayed results when switching teams or signing out. A slow Team A response must never overwrite Team B's view. Handle revocation/expiry by clearing inaccessible data and refreshing membership/login state.
-6. Show owning application on team-wide job rows. New-job forms require an application and an operator role. Hide/disable write controls for viewers, while the backend independently rejects denied actions.
-7. Direct links carry selected team context; the server validates both context and job ownership. A bookmarked foreign job cannot bypass the dropdown. Test route changes, reloads, and browser back/forward behavior.
+1. Login/logout and the session boundary show a clear no-access state for users with
+   no memberships.
+2. Same-origin routes forward only supported methods, cookies and headers to one
+   fixed API destination.
+3. Team/application selectors list only authorized scope and reset incompatible
+   filters during a team switch.
+4. Job lists, summaries, running work and recent activity use scoped, private,
+   no-store requests.
+5. Older requests are aborted or ignored so a slow response from Team A cannot
+   overwrite Team B after a switch.
+6. Job rows show their application; viewers do not receive write controls, while
+   backend authorization independently enforces the role.
+7. Direct links carry selected-team context and cannot bypass server ownership
+   checks.
 
-The installed dashboard uses Next.js 16.2.12; read its local framework guides before implementing server routes/auth integration. Preserve the existing uncommitted component fixes rather than overwriting them. No UI authentication library is chosen merely from older Next.js conventions.
+The installed dashboard uses Next.js 16.5.3. Read its local framework guides before
+changing server routes or authentication integration.
 
-## Implementation order and review boundaries
+## Implemented boundaries
 
-Each stage is an independently reviewable change. Intermediate stages stay private and must not be described as a completed auth boundary.
-
-| Stage | Deliverable | Why this order / exit condition |
-|---|---|---|
-| 0. Preserve S07 baseline | Commit the already-tested notification work separately when authorized; preserve unrelated UI/manual-load changes | Avoid mixing delivery recovery with a schema-wide auth change |
-| 1. Ownership schema and provisioning | Migrations after 000006, constraints, legacy mapping procedure, trusted CLI for teams/apps/memberships/keys | Establish trustworthy identities and data ownership before changing request flow |
-| 2. Machine auth and scoped backend access | API-key validation, principal/scope helpers, protected job/notification queries, scoped pagination/summary | Prove App A cannot access App B, including applications in the same team; no anonymous job fallback |
-| 3. Human login and membership authorization | OIDC provider integration, server sessions, CSRF/logout, role checks, team/application discovery | Prove two team members share visibility and a multi-team user's authority follows their role in each team |
-| 4. Dashboard integration | Same-origin proxy, session UI, team/application dropdowns, scoped lists/stats and actions | Prove displayed data and write controls follow backend authorization through switches/reloads/revocation |
-| 5. Rollout and operations | Compose/Kubernetes secrets and URLs, migration runbook, scoped smoke tests, key rotation and membership-removal drill | Fresh installs and upgrades work without baked-in/default credentials or public auth bypasses |
-
-Likely code touchpoints: backend/api-service authentication/session/scope modules, handlers.go, models.go, submission.go, notifications.go, and main.go; backend/db migrations and tests; a focused operator command; dashboard app/lib/api.ts, types, navigation/layout, and job pages; Compose/Kubernetes config and deployment documentation. Worker/notifier changes should be limited to ownership metadata/correlation and compatibility tests; execution leases and Redis dispatch do not need redesign.
-
-Use dependency-appropriate integration tests at each stage, then run the backend race/vet suite, dashboard type/build/lint checks, and browser flows once the feature is connected. Verify both direct API calls and requests through the dashboard proxy.
+| Boundary | Current enforcement |
+| --- | --- |
+| Human identity | OIDC code flow with state, nonce, PKCE and server-side sessions |
+| Machine identity | Hashed, expiring, revocable application keys |
+| Tenant scope | Team membership for people; one application for keys |
+| Mutations | Role/capability checks plus scoped conditional SQL |
+| Browser | Same-origin proxy, HttpOnly cookie, CSRF and exact-Origin checks |
+| Management | Platform administrator and owner APIs with atomic access audit |
+| Regression evidence | Adversarial integration tests and real browser OIDC flows |
 
 ## Existing data and deployment migration
 
@@ -177,8 +200,14 @@ Deployment configuration needs the OIDC issuer/client/redirect details, fixed da
 | Backfilled jobs, outbox replay, worker recovery, notifier replay | Ownership is preserved and existing durability behavior still passes |
 | Large team history with pagination | List and summary are scoped consistently; totals do not represent only one page |
 
-## Remaining decisions and P0 scope
+## Remaining scope
 
 The user has agreed to team-wide member visibility, multi-team users, multiple applications per team, and application-scoped machine keys. Implementation now includes viewer/operator/owner team roles, Go-owned OIDC sessions and administrator/owner management UI. See [platform onboarding](PLATFORM-ONBOARDING.md) for the extension and [persistent local setup](LOCAL-PLATFORM.md) for PostgreSQL-backed Keycloak. Setup, migration, and revocation procedures are in [TEAM-ACCESS.md](TEAM-ACCESS.md).
 
-This milestone covers authentication and data authorization. The subsequent [execution policy](EXECUTION-POLICY.md) implements shell restrictions and HTTP/callback destination enforcement, including DNS/IP checks and redirect refusal. Workload/network isolation remains S01/P0 work before shared hosting. [Webhook signing and key rotation](CALLBACK-SIGNING.md) are implemented as part of S07. Team invitations, custom roles, application transfers, cross-team sharing, per-team infrastructure, and enterprise account administration are deferred.
+Authentication and data authorization are implemented. The
+[execution policy](EXECUTION-POLICY.md) enforces shell restrictions and checked
+HTTP/callback destinations; the Kubernetes profile adds tested namespace and
+network isolation. [Webhook signing and key rotation](CALLBACK-SIGNING.md) are also
+implemented. Hosted-provider validation, custom-code sandboxing, team invitations,
+custom roles, application transfers, cross-team sharing and enterprise account
+administration remain deferred.

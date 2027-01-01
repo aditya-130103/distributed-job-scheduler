@@ -37,7 +37,6 @@ Responses and the dashboard distinguish circuit waiting from retries. Logs inclu
 
 Build images, drain workers/notifier and stop API dispatch/recovery. Back up PostgreSQL, apply migration 000012, then start updated API/workers/notifier/dashboard together. Preserve existing stores. Circuits start closed. Old executors bypass gates and must not coexist with the new protocol. Prefer forward fixes; retaining schema does not make old binaries compatible.
 
-
 ## Validation results
 
 | Check | Result |

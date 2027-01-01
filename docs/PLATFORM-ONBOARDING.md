@@ -81,8 +81,11 @@ The application code paths remain identical for local/hosted environments. Local
 7. Show who changed access in the audit history; verify the last owner cannot be removed.
 8. Restart services and show retained teams/jobs/keys; stop only the owned local environment.
 
-Test concurrent last-owner changes, cross-team administration, key-as-admin rejection, revoked membership, one-time key reveal, audit atomicity, legacy-schema migration, and browser management flows. Keep the existing durability/race tests. The [execution policy](EXECUTION-POLICY.md) adds default shell denial and checked outbound destinations. Workload/network isolation remains P0 work; administration UI does not provide it.
-
+Keep concurrent last-owner changes, cross-team administration, key-as-admin
+rejection, revoked membership, one-time key reveal, audit atomicity, legacy-schema
+migration and browser management flows in regression coverage. The
+[execution policy](EXECUTION-POLICY.md) and tested Kubernetes NetworkPolicies are
+independent controls; administration UI does not replace either one.
 
 ## Validation
 
@@ -97,6 +100,10 @@ Test concurrent last-owner changes, cross-team administration, key-as-admin reje
 | Team switching | Different roles in two teams changed available controls correctly |
 | Persistence | Restarted application services, both PostgreSQL stores, Redis and Keycloak; identities, sessions, teams, keys and completed job survived |
 | Runtime/logs | Application containers run non-root with read-only roots; management and job events are logged without raw application keys |
-| Deployment schemas | Compose configuration passed; 26 standard Kubernetes resources passed, four resources without available schemas skipped |
+| Kubernetes platform | HTTPS/OIDC rollout, isolation, PVC reuse, Redis loss, worker recovery and fixed/KEDA load checks passed in kind |
 
-Browser validation used a disposable Compose project with separate volumes, provider identities and ports. It was removed after testing. The presentation environment remains empty for onboarding through the documented steps. Kubernetes validation was schema-only; no live cluster rollout, high-traffic benchmark or HA claim is implied.
+Browser onboarding was validated in disposable Compose fixtures and through the
+live kind HTTPS/OIDC deployment. The Kubernetes suite also tested isolation, PVC
+reuse, Redis loss and worker recovery. Fixed-worker and KEDA measurements are
+recorded in [load validation](LOAD-VALIDATION.md). These single-host results do not
+establish hosted HA, multi-node failure tolerance or a production capacity SLO.

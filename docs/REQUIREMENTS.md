@@ -61,7 +61,7 @@ Workers receive Redis identifiers and claim/renew specific PostgreSQL executions
 
 Teams own applications; users may belong to multiple teams as viewers, operators or owners. Go validates OIDC sessions for people and hashed, expiring, revocable application keys for machines. Every job and notification operation is scoped; keys cannot read another application in the same team. Login grants no membership automatically. The dashboard provides login, team/application selection, scoped totals, cursor pagination, and stale-request cancellation. See [design](TEAM-ACCESS-DESIGN.md) and [setup/migration](TEAM-ACCESS.md).
 
-Existing jobs require explicit mapping before migration 000008. API metrics use a private listener on 9090. Human job writes require an operator or owner role, a selected application for submission, and CSRF/Origin validation. The shared execution policy adds shell/outbound restrictions; deployment isolation remains P0 work.
+Existing jobs require explicit mapping before migration 000008. API metrics use a private listener on 9090. Human job writes require an operator or owner role, a selected application for submission, and CSRF/Origin validation. The shared execution policy adds shell/outbound restrictions; the Kubernetes profile adds tested namespace and network isolation. Hosted-provider boundary validation remains open.
 
 ### Internal platform administration
 

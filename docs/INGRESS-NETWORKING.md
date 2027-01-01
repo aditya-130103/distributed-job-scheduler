@@ -1,204 +1,75 @@
-# Ingress & Kubernetes Networking — How Traffic Reaches the Cluster
+# Ingress and network flow
 
-## The Core Problem
+This document explains the current local Kubernetes path. The deployment uses
+Traefik, HTTPS, dedicated namespaces and Calico NetworkPolicies. For commands and
+hosted configuration, use the [Kubernetes guide](KUBERNETES.md).
 
-kind (Kubernetes IN Docker) runs your entire cluster inside Docker containers on your Mac. Each node is a Docker container with its own network namespace. Your Mac can only reach ports that Docker explicitly maps from the container to `localhost` at container creation time.
+## Browser path
 
----
-
-## How kind is set up by default
-
-When you create a kind cluster, Docker only maps one port:
-
-```
-Mac localhost:63523  →  kind control-plane container:6443  (Kubernetes API server)
-```
-
-This is why `kubectl` works — it connects to the API server via this mapped port. Everything else running inside the cluster (your pods on port 3001, nginx on port 80) is completely unreachable from your Mac because Docker has no mapping for those ports.
-
----
-
-## How port-forward works (and why it always works)
-
-`kubectl port-forward` doesn't need any new port mapping. It tunnels through the already-mapped API server port:
-
-```
-Mac terminal: curl localhost:3001
-      ↓
-kubectl process on your Mac
-      ↓
-tunnels through Mac:63523 → container:6443 (API server)
-      ↓
-API server proxies to the target pod inside the cluster
+```mermaid
+flowchart LR
+    Browser -->|HTTPS 8443| Tunnel[kubectl port-forward]
+    Tunnel --> Traefik[Traefik in scheduler-system]
+    Traefik -->|dashboard host| Frontend[Next.js frontend]
+    Traefik -->|identity host| Keycloak[Keycloak]
+    Frontend -->|Fixed internal API URL| API[Go API]
+    API --> PostgreSQL
+    API --> Redis
 ```
 
-This is why port-forward works for any pod regardless of what ports are mapped — it piggybacks on the one port that is mapped (6443). But it only works from your terminal, not from a real browser navigating to a URL.
+The local hostnames are derived from the selected namespace:
 
----
+- `dashboard.<namespace>.127.0.0.1.sslip.io` routes to the frontend.
+- `identity.<namespace>.127.0.0.1.sslip.io` routes to Keycloak.
 
-## Why NodePort is unreliable on kind
+An existing kind cluster may not map ports 80/443 to the host. In that case the
+documented port-forward exposes Traefik on host ports 8443/8088 without recreating
+the cluster:
 
-NodePort exposes a port on the node's IP (e.g. `172.18.0.3:30844`). The node is a Docker container — its IP is a Docker internal IP, not `localhost`. kind sometimes works around this via Docker networking quirks, but it's inconsistent and not guaranteed. Not suitable for a real frontend.
-
----
-
-## The proper solution — extraPortMappings
-
-`extraPortMappings` is a kind cluster config field that tells Docker to add explicit port mappings at cluster creation time:
-
-```yaml
-kind: Cluster
-apiVersion: kind.x-k8s.io/v1alpha4
-nodes:
-  - role: control-plane
-    extraPortMappings:
-      - containerPort: 80    # nginx-ingress listens here inside the container
-        hostPort: 80         # your Mac can now reach this
-      - containerPort: 443
-        hostPort: 443
+```bash
+kubectl --context kind-multi-node-cluster -n scheduler-system \
+  port-forward service/traefik 8443:443 8088:80 --address=127.0.0.1
 ```
 
-After this, the path for a real browser is:
+The browser uses the HTTPS URL on port 8443. The certificate is signed by the
+local CA at `.local/k8s/ca/ca.crt`; trust that CA explicitly. The HTTP listener is
+not the normal application entry point.
 
-```
-Mac browser → localhost:80
-      ↓
-Docker port mapping (explicit, guaranteed)
-      ↓
-kind control-plane container port 80
-      ↓
-nginx-ingress pod (listening on port 80)
-      ↓
-reads Ingress routing rules
-      ↓
-routes to the right Service inside the cluster
-```
+## What is and is not exposed
 
-**Important:** `extraPortMappings` can only be set at cluster creation time — you cannot add them to an existing cluster. The cluster must be deleted and recreated with the new config. All manifests are safe in the repo.
+| Component | Browser ingress | Internal access |
+| --- | --- | --- |
+| Frontend | HTTPS dashboard host | API through a fixed ClusterIP address |
+| Keycloak | HTTPS identity host | API back-channel over verified HTTPS |
+| API | No direct public ingress | Frontend, workers, notifier and stores as allowed |
+| PostgreSQL / Redis | None | Explicit application paths only |
+| Prometheus / Loki | None | Operator port-forward only |
 
----
+Application clients call `/api/jobs` on the dashboard origin. Next.js forwards a
+small allowlist of routes and methods to the fixed Go API. It does not accept a
+caller-selected upstream.
 
-## What Ingress is
+## Network isolation
 
-Ingress is a Kubernetes object that defines HTTP routing rules. It works with an **Ingress Controller** (we use nginx) which is the actual running pod that reads these rules and acts as a reverse proxy.
+The application namespace starts from default deny. Policies permit only the
+required frontend/API/store/identity/monitoring paths. Workloads run with the
+restricted Pod Security profile, no service-account token and a read-only root
+filesystem. Calico was tested with both allowed and denied probes.
 
-**Two parts:**
+HTTP jobs and callbacks need two approvals:
 
-| Part | What it is |
-|---|---|
-| Ingress Controller | Running pod (nginx) — the actual reverse proxy |
-| Ingress object | YAML routing rules — "route this hostname to this Service" |
+1. The scheduler execution policy approves the origin and validates resolved IPs.
+2. NetworkPolicy permits traffic to the reviewed address range and port.
 
-Example Ingress rule:
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-spec:
-  rules:
-    - host: dashboard.scheduler.local
-      http:
-        paths:
-          - path: /
-            backend:
-              service:
-                name: frontend
-                port:
-                  number: 3000
-```
+An application key or team role does not grant permission to change either
+boundary. Kubernetes NetworkPolicy works at address/port level; it does not
+validate HTTP hostnames, signatures or redirect behavior.
 
----
+## Hosted difference
 
-## What we expose vs what stays internal
-
-```
-Internet / Browser
-      ↓
-Mac localhost:80  →  Docker  →  kind container:80
-      ↓
-nginx-ingress
-      ↓
-dashboard.scheduler.local  →  frontend Service only
-```
-
-**Exposed via Ingress (one door):**
-- `dashboard.scheduler.local` → frontend pod
-
-**Stays ClusterIP (never reachable from outside):**
-- `api-service` — frontend calls it via internal DNS
-- `postgres`, `redis` — internal only
-- `Grafana`, `Prometheus` — port-forward only (your terminal, not users)
-
----
-
-## How the frontend reaches api-service internally
-
-The frontend pod runs inside the cluster. It calls api-service using Kubernetes internal DNS — no Ingress needed:
-
-```
-frontend pod
-      ↓
-http://api-service.default.svc.cluster.local:3001
-      ↓
-api-service pod (ClusterIP — never exposed externally)
-```
-
-The user never touches api-service directly. All requests go:
-```
-Browser → Ingress → frontend → api-service (internal)
-```
-
----
-
-## Port mapping comparison
-
-| Method | How it works | Works in browser? | Reliable? |
-|---|---|---|---|
-| `port-forward` | Tunnels through API server (6443) | Terminal only | Yes |
-| NodePort | Docker networking quirk | Sometimes | Inconsistent |
-| `extraPortMappings` + Ingress | Explicit Docker port binding | Yes | Yes, always |
-
----
-
-## Why extraPortMappings only goes on one control-plane node
-
-When you have multiple control-plane nodes, you might think all of them need `extraPortMappings`. They don't — and here's why:
-
-**Docker can only bind a host port to one container at a time.** If two control-plane containers both tried to map to `hostPort: 80`, Docker would reject it — two processes can't listen on the same port on your Mac simultaneously.
-
-nginx-ingress runs as a DaemonSet with `hostNetwork: true` — meaning it binds directly to the node's network interface on port 80/443. It runs on all nodes, but only the node that has `hostPort: 80` mapped to your Mac is reachable from the browser.
-
-So the correct config is:
-
-```yaml
-nodes:
-  - role: control-plane
-    extraPortMappings:          # ← port 80/443 mapped to Mac on this node only
-      - containerPort: 80
-        hostPort: 80
-      - containerPort: 443
-        hostPort: 443
-  - role: control-plane         # ← second control-plane, no port mapping needed
-  - role: worker
-  ...
-```
-
-Traffic flow:
-```
-Mac browser → localhost:80
-      ↓
-Docker maps to first control-plane container only
-      ↓
-nginx-ingress pod on that node (hostNetwork: true, listening on port 80)
-      ↓
-routes to the right Service
-```
-
-The second control-plane runs nginx-ingress too (DaemonSet), but its port 80 is not reachable from your Mac — Docker has no mapping for it. That's fine — we only need one entry point.
-
-Since `dashboard.scheduler.local` is not a real DNS name, you add it to `/etc/hosts` on your Mac so the browser resolves it to localhost:
-
-```
-127.0.0.1  dashboard.scheduler.local
-```
-
-The browser then hits `localhost:80`, Docker maps it to the kind container, nginx-ingress routes it to the frontend.
+The repository does not install the local Traefik controller into a hosted
+cluster. A hosted operator supplies ingress, public DNS, trusted certificates and
+the controller selectors allowed by the frontend policy. External stores, the
+identity provider and approved receivers also need explicit egress rules. A
+rendered hosted profile is configuration validation, not evidence of a cloud
+rollout or high availability.

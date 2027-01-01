@@ -13,17 +13,17 @@ sequenceDiagram
     participant R as Redis
     participant I as Recovery loop
     participant W as Worker
-    Note over P: J1 pending; E1 unpublished
+    Note over P: J1 pending, E1 unpublished
     D->>R: XADD E1 / J1 / attempt 0
     R-->>D: Receipt M1
     D->>P: Store published_at and M1
     Note over R: Data loss removes M1
     I->>P: Reserve due inspection of E1
-    P-->>I: Publication snapshot; transaction ends
+    P-->>I: Publication snapshot, transaction ends
     I->>R: Inspect M1 and worker group
     R-->>I: Entry missing
-    I->>P: Lock J1; recheck pending attempt and publication
-    I->>P: Make E1 unpublished; COMMIT
+    I->>P: Lock J1, recheck pending attempt and publication
+    I->>P: Make E1 unpublished, COMMIT
     D->>R: XADD same E1 / J1 / attempt 0
     R-->>D: Receipt M2
     D->>P: Confirm M2

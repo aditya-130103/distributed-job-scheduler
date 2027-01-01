@@ -1,6 +1,9 @@
 # Architecture and job delivery
 
-Transactional publication/claims use migration 000003; delivery-aware Redis recovery uses 000004; execution leases and interrupted-worker recovery use 000005; durable notifications use 000006; team/application access uses 000007/000008.
+The current schema is migration 000014. It includes transactional dispatch, Redis
+delivery recovery, execution leases, durable notifications, scoped team access,
+submission idempotency, delayed retries, destination circuits, stream quarantine
+and callback signing.
 
 Authentication now precedes job access: OIDC sessions authorize current human memberships; application keys authorize one application. Ownership is validated inside data operations. See [design](TEAM-ACCESS-DESIGN.md) and [setup/migration](TEAM-ACCESS.md).
 
@@ -12,12 +15,14 @@ Read this document for what the system currently does and why. Then read the [Re
 |---|---|---|
 | PostgreSQL as job authority, Redis Streams for delivery | Chosen architecture | Keep this path; compare alternatives through measurements rather than changing direction without evidence |
 | Transactional submission, outbox dispatch, atomic worker claims | Implemented | PostgreSQL/Redis integration tests and CI |
-| Worker capacity limits, deadlines, shutdown draining | Implemented | Integration tests; draining is bounded, not automatic crash recovery |
+| Worker capacity limits, deadlines, shutdown draining | Implemented | Bounded slots/drain plus lease-based crash recovery tests |
 | Structured lifecycle logging | Implemented for API, worker, and notifier | Correlated stdout events, request IDs, and support triage guide |
 | Delivery-aware Redis reconciliation and consumer-group restoration | Implemented, migration 000004 | Real PostgreSQL/Redis tests, race/vet checks, and process-level Redis-loss experiment |
 | Worker leases/heartbeats and recovery of running work | Implemented for leased executions, migration 000005 | Integration/race tests and actual worker crash/pause during Redis outage; receiver deduplication remains necessary |
 | Durable completion/failure callbacks | Implemented, migration 000006 | Atomic notification creation, PostgreSQL claims/retries, inspect/replay API; [design and tests](WEBHOOK-DELIVERY.md) |
-| Heavy-load capacity and live Kubernetes scaling | Not established | Agree on workload and performance targets, then benchmark |
+| Stream cleanup and malformed-delivery quarantine | Implemented, migration 000013 | Bounded maintenance and two-worker runtime validation |
+| Isolated Kubernetes deployment and KEDA scaling | Implemented and locally validated | Calico denial probes, migration-first rollout and fixed/KEDA load experiments |
+| Hosted capacity and sustained SLOs | Not established | Validate the provider, run longer soak tests and tune against agreed objectives |
 
 For behavioral or architectural changes, discuss the problem, options, proposed choice, tradeoffs, and validation first. A design question is not an instruction to edit runtime code. Keep documentation current when the design is agreed, and implement when implementation is requested. Record proposals as proposals rather than presenting them as working guarantees.
 
@@ -88,13 +93,13 @@ sequenceDiagram
         P-->>A: Committed
         A-->>C: 201 accepted
         D->>P: Claim eligible outbox events
-        P-->>D: Claimed records; short transaction ends
+        P-->>D: Claimed records, short transaction ends
         D->>R: XADD E1 / J1 / attempt 0
         R-->>D: Message ID
         D->>P: Record publication with matching claim token
     else Insert fails
         A->>P: ROLLBACK
-        A-->>C: Error; no new committed job or event
+        A-->>C: Error, no new committed job or event
     end
 ```
 
@@ -170,7 +175,7 @@ UNIQUE(job_id, attempt, topic) prevents duplicate outbox obligations for the sam
 
 [Worker delivery handling](../backend/worker-service/consumer.go) parses the job/attempt identifier and calls [claimJob](../backend/worker-service/jobs.go). A conditional update changes `pending` to `running` only when `retry_count` matches the delivered attempt. It also generates an execution token and returns the current payload and settings. Only the successful claimant executes.
 
-`retry_count` is the attempt generation: initial execution is 0; each scheduled retry increments it. Old-generation, already-running, cancelled, and terminal deliveries are acknowledged without execution. Missing jobs, malformed messages, future attempts, or database errors remain pending and are logged; automated quarantine/reclamation is not implemented yet.
+`retry_count` is the attempt generation: initial execution is 0; each scheduled retry increments it. Old-generation, already-running, cancelled, and terminal deliveries are acknowledged without execution. Database errors and not-yet-due work remain pending. Malformed or missing deliveries follow the durable quarantine/cleanup protocol in [stream cleanup](STREAM-CLEANUP.md); quarantine never changes job state or consumes a retry.
 
 Claims also persist worker identity, lease expiry, and execution deadline. [Heartbeats](../backend/worker-service/leases.go) renew current unexpired ownership and cancel local work on loss/uncertainty. Completion locks the job and checks the same job ID, attempt, running status, execution token, and unexpired lease:
 
@@ -220,7 +225,7 @@ The [execution reaper](../backend/api-service/execution_recovery.go) runs indepe
 
 Resending a missing message for the same pending attempt is delivery recovery, not an execution retry. The recovery loop keeps retry_count and event identity unchanged. It checks delivery evidence and rechecks durable state before rearming the outbox; age alone does not prove loss.
 
-The publisher does not trim streams to an arbitrary MAXLEN. Safe retention and outbox cleanup still need implementation; retained data grows until an operator applies a considered policy. Published outbox rows are retained for delivery inspection. Abandoned pre-claim PEL cleanup is best effort; it is not general history garbage collection.
+The publisher does not trim streams to an arbitrary MAXLEN. Workers perform bounded lifecycle-aware cleanup: an entry must be old enough, terminal in PostgreSQL and safe for every consumer group before Redis deletes it. Malformed deliveries are recorded in `stream_quarantine` before acknowledgement. Published outbox rows and PostgreSQL attempt/quarantine history are retained; their archive/retention policy remains open. See [stream cleanup](STREAM-CLEANUP.md).
 
 ## Submission retries
 
@@ -232,15 +237,15 @@ The outbox fixes the old split-write failure: a job could previously commit in P
 
 This provides at-least-once publication and conditional execution ownership, not exactly-once external effects. An HTTP receiver may need an idempotency key if its action succeeds before the worker records completion.
 
-The following are not solved by this milestone:
+The following remain outside the current guarantees:
 
-- Legacy running rows without lease metadata: require manual investigation. General PEL cleanup remains separate. New execution attempts and recovery outcomes are persisted by the [retry/history design](JOB-RETRIES.md).
+- Legacy running rows without lease metadata require manual investigation. New execution attempts and recovery outcomes are persisted by the [retry/history design](JOB-RETRIES.md).
 - Redis reconciliation covers current pending executions, not historical terminal/DLQ records. New notifications have independent PostgreSQL recovery; historical callbacks without delivery records are not automatically imported.
 - A database crash without durable storage/backups: an outbox cannot replace persistent volumes and restore testing.
 - [Reliable webhook delivery](WEBHOOK-DELIVERY.md) persists completed/failed notification obligations, attempts, retry times, and fenced claims. [Per-application signing and rotation](CALLBACK-SIGNING.md) are implemented; historical callback import remains separate work. The shared [execution policy](EXECUTION-POLICY.md) enforces operator-approved callback destinations.
-- Team/application authentication, scoped pagination and outbound execution restrictions are implemented. Durable job retries and attempt history are implemented. Workload/network isolation and cron remain planned. Lag-based autoscaling is configured but still needs live validation.
+- Hosted-provider boundaries, database/storage HA, backup automation, restore objectives, quotas/fairness, cron, priorities and dependencies remain open. The local Calico isolation and KEDA behavior have been validated; that evidence is not a hosted HA claim.
 
-KEDA now targets unread consumer-group lag with Redis 7's lagCount metric. Pending entries are bounded by worker slots and would understate waiting work. Configuration compatibility is checked, but live scale-up/down still needs testing. Do not run the standalone CPU HPA and KEDA's HPA against the same Deployment simultaneously.
+KEDA targets unread consumer-group lag with Redis 7's lagCount metric. Pending entries are bounded by worker slots and would understate waiting work. Local validation reached five workers and returned to one while reconciling every accepted job. Do not run the standalone CPU HPA and KEDA's HPA against the same Deployment simultaneously.
 
 ## What happens if Redis restarts
 
@@ -268,7 +273,11 @@ Burst handling and sustained throughput are different. For sustained traffic, su
 | Failure injection | State of every accepted job, recovery delay, duplicate side effects | Recovery correctness rather than just process restart success |
 | Equivalent PostgreSQL-only experiment | Same workload, resource budget, persistence, and retry policy | Whether the extra Redis/outbox complexity gives a measured benefit |
 
-Agree on a workload and success thresholds before running these experiments. The two-submissions-per-second manual demonstration exercised behavior and visibility; it did not establish heavy-load capacity. Existing integration/CI checks establish specific failure and concurrency behavior, not production throughput or live Kubernetes autoscaling.
+The reproducible local experiments compared one, two and four fixed workers and a
+KEDA burst, reconciling 1,360 accepted jobs. They establish behavior for the
+documented workload and constrained single-host environment, not a production
+capacity ceiling. See [load validation](LOAD-VALIDATION.md). Longer steady-state and
+destination-outage tests are still required before setting hosted SLOs.
 
 ## Code reading order and interview explanation
 

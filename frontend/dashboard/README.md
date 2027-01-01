@@ -1,36 +1,57 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Scheduler dashboard
 
-## Getting Started
+The Next.js dashboard is the human interface for the distributed job scheduler.
+It supports OIDC login, team/application scope selection, job submission and
+inspection, platform onboarding, team administration and callback-key management.
 
-First, run the development server:
+## Trust boundary
+
+The browser talks to same-origin Next.js routes. Those routes proxy a fixed
+allowlist of paths and methods to the Go API configured by `API_URL`. The browser
+never receives an application API key or chooses an upstream API address. The Go
+API validates the HttpOnly session, current membership, role, CSRF token and
+request origin.
+
+## Local development
+
+The recommended full environment is the repository's persistent platform:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd ../..
+make platform-init
+make platform-up
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+For dashboard-only development, install dependencies and point the server-side
+proxy at a configured API:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm ci
+API_URL=http://localhost:3001 npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+Open <http://localhost:3000>. A usable authenticated session still requires a
+configured OIDC issuer, scheduler migrations and explicit team membership. Use the
+[local platform guide](../../docs/LOCAL-PLATFORM.md) for the complete onboarding
+flow.
 
-## Learn More
+## Checks
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run lint
+npm run build
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The production build performs TypeScript checking. Browser login, authorization,
+team switching and stale-response behavior are exercised by the release validation
+under `test/platform/browser`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Important implementation rules
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Keep authenticated responses private and uncached.
+- Include team/application scope in client requests and ignore stale responses
+  after switching scope or signing out.
+- Treat UI role checks as presentation only; the Go API remains authoritative.
+- Do not log cookies, CSRF tokens, OIDC codes or application keys.
+- Read `AGENTS.md` and the installed Next.js guides before changing framework
+  APIs; this repository uses a newer Next.js release with breaking changes.

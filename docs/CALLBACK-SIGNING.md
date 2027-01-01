@@ -31,7 +31,7 @@ sequenceDiagram
     API-->>Owner: Key ID and one-time secret
     Owner->>Receiver: Install new key alongside old key
     Owner->>API: Activate new key with overlap period
-    API->>DB: Old active → retiring; pending → active; audit
+    API->>DB: Old active → retiring, pending → active, audit
     Notifier->>DB: Claim due callback and resolve active key
     Notifier->>Receiver: Signed raw body, fresh timestamp, stable event ID
     Receiver->>Receiver: Verify signature and timestamp

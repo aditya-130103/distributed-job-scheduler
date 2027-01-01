@@ -34,8 +34,8 @@ sequenceDiagram
     G->>I: Exchange code + PKCE verifier
     I-->>G: Signed identity token
     G->>G: Verify issuer, audience, signature, expiry, nonce
-    G->>P: Upsert identity; save hashed session
-    G-->>B: HttpOnly session cookie; redirect to dashboard
+    G->>P: Upsert identity, save hashed session
+    G-->>B: HttpOnly session cookie, redirect to dashboard
     B->>G: /me and /teams through Next.js
     G->>P: Check session and current memberships
 ```
@@ -117,7 +117,11 @@ The runner refuses unstaged upgrades over unmapped jobs before making migration 
 
 Set the actual origin/issuer/client in k8s/base/config/configmap.yaml. Supply a scheduler-auth Secret containing OIDC_CLIENT_SECRET when needed; no secret is committed. Supply scheduler-dashboard-tls before using the HTTPS ingress. Browser routes go to Next.js; its proxy forwards only allowed paths/methods and selected headers. There is no global privileged dashboard key or wildcard CORS exemption.
 
-Run migrations to 000008 before API startup. Existing clusters use the same 7 → explicit mapping → 8 maintenance procedure with separate migration Jobs (Job pod specs are immutable). ServiceMonitor targets the metrics port 9090. Keep stores and metrics internal; NetworkPolicy and database role separation remain separate hardening work.
+Run the current migration set through 000014 before API startup. Existing
+pre-ownership clusters still use the same 7 → explicit mapping → 8 maintenance
+procedure, then apply the remaining migrations with separate migration Jobs (Job
+pod specs are immutable). ServiceMonitor targets the private metrics port 9090.
+Keep stores and metrics internal.
 
 ## Rotation and removal drills
 
@@ -136,10 +140,25 @@ Already-authorized requests may finish during revocation. Queued work continues;
 
 Run `test/check.sh --integration` with disposable PostgreSQL/Redis settings from test/compose.yaml. Auth tests cover same-team cross-application access, foreign teams, list/detail/summary/mutation/notification routes, viewer writes, forged scope, pagination, revocation, expiry, and database errors. A signed mock issuer tests state/browser binding, PKCE, nonce, signature, issuer, audience, expiry, callback replay, disabled users, and no automatic membership. Existing recovery tests run against the new schema.
 
-Dashboard checks: npm run lint and npm run build. Browser validation also needs a configured issuer and test memberships. These tests do not perform a hosted-provider rollout, real-data migration, or live Kubernetes deployment.
+Dashboard checks are `npm run lint` and `npm run build`. Browser validation uses a
+configured issuer and explicit test memberships. Hosted-provider rollout and
+real-data migration remain outside this local evidence.
 
-Authentication does not sandbox shell execution or restrict HTTP/callback destinations by itself. The [execution policy](EXECUTION-POLICY.md) now disables shell by default and validates approved destinations at admission and connection time. Workload/network isolation remains P0 before shared hosting. This change establishes who may access which jobs; it does not claim production load capacity, database HA, or complete execution isolation.
+Authentication does not sandbox shell execution or restrict HTTP/callback
+destinations by itself. The [execution policy](EXECUTION-POLICY.md) disables shell
+by default and validates approved destinations at admission and connection time.
+The Kubernetes profile adds tested default-deny network isolation. Custom-code
+sandboxing, hosted-provider validation, database HA and hosted capacity remain
+separate concerns.
 
-Validation: all four Go modules passed integration tests with the race detector and vet; dashboard lint, type checking, and production build passed. A real local Keycloak 26.4.7 + headless Chrome run passed login, application filtering, viewer write denial, operator submission/cancellation, direct links, slow team switching, and logout with no browser errors. CLI provisioning and fresh migration were exercised against isolated stores. Both Compose configurations validate; Kubernetes schema validation passed 26 standard resources (five custom resources skipped because their CRD schemas were unavailable). No live cluster rollout was performed.
+Validation includes integration/race/vet checks, dashboard lint/build, real Keycloak
+browser login/logout, scoped authorization, onboarding, key rotation and a live kind
+rollout over HTTPS. The platform suite also exercised NetworkPolicy denial, store
+replacement, Redis loss, worker recovery and fixed/KEDA load. See
+[production readiness](PRODUCTION-READINESS.md) and
+[load validation](LOAD-VALIDATION.md). This is local evidence, not a hosted HA or
+provider-specific claim.
 
-The subsequent management/UI and persistent local-profile validation is recorded in [platform onboarding](PLATFORM-ONBOARDING.md#validation). Current startup requires migration 000009.
+Management/UI validation is recorded in
+[platform onboarding](PLATFORM-ONBOARDING.md#validation). Current startup requires
+schema 000014.

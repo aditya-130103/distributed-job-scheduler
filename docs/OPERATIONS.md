@@ -28,7 +28,7 @@ kubectl --context kind-multi-node-cluster -n scheduler-system port-forward servi
 kubectl --context kind-multi-node-cluster -n scheduler-system port-forward service/loki 33100:3100 --address=127.0.0.1
 ```
 
-Open Prometheus at http://127.0.0.1:39090 for targets, queries and alert state. Monitoring services have no public ingress. Their NetworkPolicy denies workload ingress except Fluent Bit's writes to Loki. Access through kubectl requires operator authorization; do not expose these unauthenticated internal services directly to the Internet.
+Open Prometheus at <http://127.0.0.1:39090> for targets, queries and alert state. Monitoring services have no public ingress. Their NetworkPolicy denies workload ingress except Fluent Bit's writes to Loki. Access through kubectl requires operator authorization; do not expose these unauthenticated internal services directly to the Internet.
 
 Prometheus retains seven days or 1 GB, whichever bound is reached first. Loki has a persistent local PVC and a 72-hour retention policy, with compaction/deletion delay. This is bounded operational history, not an audit archive or backup. Watch disk use: retention is age-based and does not guarantee the 2 GiB volume fits every workload.
 

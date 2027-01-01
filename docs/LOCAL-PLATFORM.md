@@ -17,9 +17,9 @@ The initialization command generates only infrastructure secrets in ignored `.lo
 
 | Address | Service |
 |---|---|
-| http://localhost:3100 | Scheduler dashboard |
-| http://localhost:3101 | Authenticated application API |
-| http://localhost:18083 | Identity provider administration and login |
+| <http://localhost:3100> | Scheduler dashboard |
+| <http://localhost:3101> | Authenticated application API |
+| <http://localhost:18083> | Identity provider administration and login |
 
 Ports differ from the earlier temporary demos so they can coexist. Stores have no host port bindings. API metrics are internal on 9090; worker/notifier metrics are internal on 9091.
 
@@ -31,10 +31,10 @@ For an existing installation upgrading stream maintenance, apply migration 00001
 
 An installation needs one trusted operator before it can administer itself. This is an explicit, one-time bootstrap, not automatic promotion of the first person to visit the site.
 
-1. Read the generated Keycloak bootstrap password with `dev/platform.sh admin-password`. Sign into http://localhost:18083 as `admin`. This is an identity-provider administrator, separate from scheduler team roles.
+1. Read the generated Keycloak bootstrap password with `dev/platform.sh admin-password`. Sign into <http://localhost:18083> as `admin`. This is an identity-provider administrator, separate from scheduler team roles.
 2. Select the `scheduler` realm. In Users, create your employee identity, provide its email/profile, and mark the email verified for this local provider. In a company, email verification and employee provisioning belong to the corporate identity provider.
 3. Set a **temporary** password under that user's Credentials. Keycloak requires the person to choose their own replacement on first login. Copy the provider user ID shown on the user's details page.
-4. Open http://localhost:3100 and sign in as that employee. Complete the required password/profile steps. The scheduler initially shows “No team access yet.” This creates its issuer/subject identity, with no privileges guessed from login order.
+4. Open <http://localhost:3100> and sign in as that employee. Complete the required password/profile steps. The scheduler initially shows “No team access yet.” This creates its issuer/subject identity, with no privileges guessed from login order.
 5. In the operator terminal, appoint that existing identity once:
 
    ```sh

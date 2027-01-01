@@ -2,7 +2,6 @@
 
 > Start with the [local platform guide](docs/LOCAL-PLATFORM.md): persistent services, real OIDC login, administrator-created teams, and owner-managed applications and keys. Existing installations must follow the [migration guide](docs/TEAM-ACCESS.md). Job endpoints require a session or application key.
 
-
 A distributed job scheduler built with Go, PostgreSQL and Redis Streams. It provides durable dispatch and recovery, approved HTTP jobs, independent signed callbacks, team access, a dashboard, and Kubernetes deployment with KEDA, Prometheus and retained logs.
 
 ---
@@ -60,13 +59,13 @@ make platform-init
 make platform-up
 ```
 
-Open http://localhost:3100. Follow the [first-installation steps](docs/LOCAL-PLATFORM.md#first-installation-establish-the-administrator) to create your identity in Keycloak, sign in, and explicitly bootstrap the first scheduler administrator. Then use **Platform → Create team → Team Settings → Applications** to establish the first usable job scope. No employee accounts, teams, application keys or reusable demo passwords are seeded.
+Open <http://localhost:3100>. Follow the [first-installation steps](docs/LOCAL-PLATFORM.md#first-installation-establish-the-administrator) to create your identity in Keycloak, sign in, and explicitly bootstrap the first scheduler administrator. Then use **Platform → Create team → Team Settings → Applications** to establish the first usable job scope. No employee accounts, teams, application keys or reusable demo passwords are seeded.
 
 | Service | Address |
 |---|---|
-| Dashboard | http://localhost:3100 |
-| Application API | http://localhost:3101 |
-| Identity administration | http://localhost:18083 |
+| Dashboard | <http://localhost:3100> |
+| Application API | <http://localhost:3101> |
+| Identity administration | <http://localhost:18083> |
 
 The administrator creates teams in **Platform**. Owners register applications, add existing employees, issue expiring keys, and review access history in **Team Settings**. Employees sign in once before an owner can find their verified email.
 
@@ -96,6 +95,7 @@ The original make up / make frontend developer setup remains available for separ
 
 | Read | Purpose |
 |---|---|
+| [Documentation map](docs/README.md) | Current entry points, detailed design contracts and validation boundaries |
 | [Architecture and decisions](docs/ARCHITECTURE.md) | Why PostgreSQL plus Redis, atomic two-table submission, dispatcher/worker responsibilities, batch tradeoffs, and implemented limits |
 | [Redis recovery design](docs/REDIS-RECOVERY-DESIGN.md) | Implemented delivery inspection/repair, backlog handling, metadata, races, alternatives, and test evidence |
 | [Worker recovery design](docs/WORKER-RECOVERY-DESIGN.md) | Execution leases, heartbeats, retry/outbox transactions during Redis outages, stale-worker fencing, and validation |
@@ -186,7 +186,7 @@ python3 dev/k8s.py deploy --tag demo-1
 python3 dev/k8s.py addons
 ```
 
-The local dashboard is https://dashboard.scheduler.127.0.0.1.sslip.io:8443. Its local CA requires explicit trust. Deployment creates infrastructure credentials but no business users or teams. Applications use the same HTTPS origin with /api/jobs and a scoped Bearer key.
+The local dashboard is <https://dashboard.scheduler.127.0.0.1.sslip.io:8443>. Its local CA requires explicit trust. Deployment creates infrastructure credentials but no business users or teams. Applications use the same HTTPS origin with /api/jobs and a scoped Bearer key.
 
 See [production readiness](docs/PRODUCTION-READINESS.md), [private monitoring and logs](docs/OPERATIONS.md) and [load validation](docs/LOAD-VALIDATION.md). PVCs preserve runtime data across pod replacement; backups and node-loss recovery remain deferred.
 
@@ -200,7 +200,7 @@ Local Kubernetes base URL: `https://dashboard.scheduler.127.0.0.1.sslip.io:8443/
 
 This HTTP/callback example requires both origins to be explicitly approved by an operator. Without approvals, submit `{"type":"noop"}`. All job endpoints require authentication.
 
-```
+```http
 POST /jobs
 Content-Type: application/json
 ```
@@ -234,13 +234,13 @@ Keys are scoped to applications, survive API restarts and API-key rotation, and 
 
 ### List all jobs
 
-```
+```http
 GET /jobs
 ```
 
 ### Get a single job
 
-```
+```http
 GET /jobs/{id}
 ```
 
@@ -252,13 +252,13 @@ GET /jobs/{id}
 
 Only `pending` jobs can be cancelled.
 
-```
+```http
 POST /jobs/{id}/cancel
 ```
 
 ### Update a job
 
-```
+```http
 PUT /jobs/{id}
 Content-Type: application/json
 ```
@@ -280,7 +280,11 @@ Replay returns 202 only for exhausted deliveries; active or delivered records re
 
 ## Database Schema
 
-The schema below shows the original job record. Migration 000003 adds `jobs.execution_token` and `job_outbox`; 000004 adds delivery inspection; 000005 adds worker identity, lease expiry, and execution deadlines; 000006 adds webhook_deliveries and webhook_attempts; 000007/000008 add identities and required team/application ownership. See [architecture](docs/ARCHITECTURE.md).
+The schema below shows the original job record for orientation, not the complete
+current schema. Migrations 000003–000014 add durable dispatch/recovery, ownership,
+idempotency, retry history, circuits, quarantine and callback signing. See
+[architecture](docs/ARCHITECTURE.md) and the SQL files under
+`backend/db/migrations/` for authoritative columns and constraints.
 
 ```sql
 CREATE TABLE jobs (
@@ -341,7 +345,7 @@ An optional Grafana dashboard is available in `k8s/config/grafana-dashboard-conf
 
 Useful queries to try in Prometheus:
 
-```
+```promql
 # Jobs submitted per second, summed across replicas
 sum by (job_type) (rate(jobs_submitted_total[5m]))
 

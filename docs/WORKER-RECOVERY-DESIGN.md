@@ -52,11 +52,11 @@ sequenceDiagram
     W->>P: Claim attempt 0 with lease
     Note over W: Worker crashes
     Note over P: Lease expires
-    R->>P: BEGIN; lock and recheck expired execution
-    R->>P: Pending attempt 1 + new outbox event; COMMIT
+    R->>P: BEGIN, lock and recheck expired execution
+    R->>P: Pending attempt 1 + new outbox event, COMMIT
     D->>Q: Publish attempt 1
     Q--xD: Redis unavailable
-    D->>P: Keep unpublished; schedule publication retry
+    D->>P: Keep unpublished, schedule publication retry
     Note over Q: Redis recovers
     D->>Q: Publish attempt 1
     Q->>B: Deliver attempt 1

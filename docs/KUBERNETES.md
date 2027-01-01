@@ -46,11 +46,11 @@ Adoption refuses CNI replacement if application pods or PVCs exist. It replaces 
 kubectl --context kind-multi-node-cluster -n scheduler-system port-forward service/traefik 8443:443 8088:80 --address=127.0.0.1
 ```
 
-Dashboard: https://dashboard.scheduler.127.0.0.1.sslip.io:8443. Identity administration: https://identity.scheduler.127.0.0.1.sslip.io:8443. Replace scheduler with the chosen namespace. These DNS names resolve to loopback. If your resolver blocks wildcard loopback DNS, map these exact names to 127.0.0.1 locally. Applications use the dashboard origin followed by /api/jobs and their scoped Bearer key; the proxy forwards authentication to Go.
+Dashboard: <https://dashboard.scheduler.127.0.0.1.sslip.io:8443>. Identity administration: <https://identity.scheduler.127.0.0.1.sslip.io:8443>. Replace scheduler with the chosen namespace. These DNS names resolve to loopback. If your resolver blocks wildcard loopback DNS, map these exact names to 127.0.0.1 locally. Applications use the dashboard origin followed by /api/jobs and their scoped Bearer key; the proxy forwards authentication to Go.
 
 The local CA is .local/k8s/ca/ca.crt. Trust it explicitly in your browser/profile or use curl --cacert. This is a local CA, not a publicly trusted certificate. The API verifies Keycloak over HTTPS using this CA. PostgreSQL uses verify-full, including hostname validation. Local Redis is private plaintext; hosted Redis requires verified TLS.
 
-Secrets are generated once into private .local/k8s/<namespace>/secrets.json and Kubernetes Secrets. Existing credentials are not regenerated on upgrades. Keycloak's bootstrap username is admin; read its password privately from that file. Deployment seeds no employee, team, application or application key. Follow [onboarding](PLATFORM-ONBOARDING.md) and [team access](TEAM-ACCESS.md) to sign in, bootstrap the first platform administrator and create teams.
+Secrets are generated once into private `.local/k8s/{namespace}/secrets.json` and Kubernetes Secrets. Existing credentials are not regenerated on upgrades. Keycloak's bootstrap username is admin; read its password privately from that file. Deployment seeds no employee, team, application or application key. Follow [onboarding](PLATFORM-ONBOARDING.md) and [team access](TEAM-ACCESS.md) to sign in, bootstrap the first platform administrator and create teams.
 
 ## Release sequence
 
