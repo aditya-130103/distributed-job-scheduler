@@ -20,11 +20,11 @@ function JobRow({ job }: { job: Job }) {
     (new Date(job.updated_at).getTime() - new Date(job.created_at).getTime()) / 1000,
   );
   return (
-    <tr className="group hover:bg-[#F8FAFC] transition-colors">
+    <tr className="group hover:bg-[#f5faf7] transition-colors">
       <td className="px-5 py-3.5">
         <Link
           href={`/jobs/${job.id}?team_id=${job.team_id}`}
-          className="font-mono text-xs text-[#6B7280] hover:text-[#6366F1] transition-colors"
+          className="font-mono text-xs text-[#64716c] hover:text-[#256b55] transition-colors"
         >
           {job.id.slice(0, 8)}
         </Link>
@@ -44,7 +44,7 @@ function JobRow({ job }: { job: Job }) {
       <td className="px-5 py-3.5">
         <Link
           href={`/jobs/${job.id}?team_id=${job.team_id}`}
-          className="text-xs font-medium text-[#6366F1] opacity-0 group-hover:opacity-100 transition-opacity hover:underline"
+          className="text-xs font-semibold text-[#256b55] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity hover:underline"
         >
           View →
         </Link>
@@ -57,9 +57,7 @@ export default function JobTable({ jobs }: { jobs: Job[] }) {
   if (jobs.length === 0) {
     return (
       <div className="py-16 flex flex-col items-center gap-3 text-center">
-        <div className="w-12 h-12 rounded-2xl bg-gray-50 flex items-center justify-center text-2xl">
-          🎉
-        </div>
+        <div className="w-12 h-12 rounded-2xl bg-[#e9f5f0] flex items-center justify-center text-[#256b55] text-xl">✓</div>
         <p className="text-sm font-medium text-[#111827]">No jobs found</p>
         <p className="text-xs text-[#6B7280]">Submit your first job to get started.</p>
       </div>
@@ -69,9 +67,9 @@ export default function JobTable({ jobs }: { jobs: Job[] }) {
     <div className="overflow-x-auto">
       <table className="w-full text-left">
         <thead>
-          <tr className="border-b border-[#E5E7EB]">
+          <tr className="border-b border-[#e3e9e6] bg-[#fafcfb]">
             {["Job ID", "Type", "Application", "Status", "Turnaround", "Created", "Updated", ""].map((h) => (
-              <th key={h} className="px-5 py-3 text-xs font-semibold text-[#6B7280] uppercase tracking-wide whitespace-nowrap">
+              <th key={h} className="px-5 py-3 text-[11px] font-semibold text-[#64716c] uppercase tracking-[.08em] whitespace-nowrap">
                 {h}
               </th>
             ))}

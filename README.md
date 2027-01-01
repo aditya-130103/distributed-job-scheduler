@@ -7,27 +7,45 @@ A distributed job scheduler built with Go, PostgreSQL and Redis Streams. It prov
 
 ---
 
-## Screenshots
+## Product tour
 
-**Dashboard** — live stats, queue overview, running jobs, recent activity
+These screenshots come from the Kubernetes demo using real OIDC login and persisted job records. The sample scope contains 91 reconciled jobs: 89 completed and two deliberate failures used to demonstrate classification and retries.
 
-![Dashboard](demo/dashboard.png)
+### Operate jobs
 
-**Jobs List** — 400 jobs across all types, filterable by status, paginated
+The dashboard keeps the current scope, durable state, running work and recent outcomes visible without turning the page into a monitoring wall.
 
-![Jobs List](demo/jobs-list.png)
+![Operations dashboard showing job totals, status overview and recent outcomes](demo/dashboard.png)
 
-**Submit Job** — job type selector, JSON payload editor, retries, timeout, callback URL
+The jobs page adds status filters, bounded page sizes and application context.
 
-![Submit Job](demo/submit-jobs.png)
+![Filterable jobs inventory](demo/jobs-list.png)
 
-**Failed Job Detail** — error message, retry count, timeline, payload
+A job detail shows its persisted payload, timing, outcome and attempt history. The failure example below records four attempts and exposes why the retry budget was exhausted.
 
-![Failed Job](demo/failed-job.png)
+| Completed execution | Exhausted retry history |
+| --- | --- |
+| ![Completed job and persisted execution result](demo/completed-job.png) | ![Failed HTTP job with four recorded attempts](demo/failed-job.png) |
 
-**Grafana** — jobs submitted/min, failure rate, duration p99, worker replicas, API latency
+Submission exposes only the job types and destinations allowed by platform policy. The form keeps ownership, retry budget, timeout and callback configuration explicit.
 
-![Grafana](demo/grafana.png)
+![Submit a policy-approved job](demo/submit-jobs.png)
+
+### Onboard teams and applications
+
+People authenticate through OIDC; login alone grants no job access. A platform administrator creates a team and assigns its first owner. Team owners then register applications, add members, issue credentials and review administrative history.
+
+| Scheduler sign-in | Identity-provider handoff |
+| --- | --- |
+| ![Scheduler sign-in explains the identity flow](demo/sign-in.png) | ![OIDC identity-provider login](demo/login.png) |
+
+![Create teams and assign accountable owners](demo/platform-teams.png)
+
+| Application management | Human-readable access history |
+| --- | --- |
+| ![Register and manage team applications](demo/team-applications.png) | ![Audited team and application changes](demo/access-history.png) |
+
+No demo username, password, team or application key is committed. Follow the local platform guide below to create identities through the same onboarding flow.
 
 ---
 
@@ -42,7 +60,7 @@ make platform-init
 make platform-up
 ```
 
-Open http://localhost:3100. Follow the [first-installation steps](docs/LOCAL-PLATFORM.md#first-installation-establish-the-administrator) to create your identity in Keycloak, sign in, and explicitly bootstrap the first scheduler administrator. No employee accounts, teams, or application keys are seeded.
+Open http://localhost:3100. Follow the [first-installation steps](docs/LOCAL-PLATFORM.md#first-installation-establish-the-administrator) to create your identity in Keycloak, sign in, and explicitly bootstrap the first scheduler administrator. Then use **Platform → Create team → Team Settings → Applications** to establish the first usable job scope. No employee accounts, teams, application keys or reusable demo passwords are seeded.
 
 | Service | Address |
 |---|---|

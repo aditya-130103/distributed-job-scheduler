@@ -105,8 +105,8 @@ export default function NewJobPage() {
     <div className="flex flex-col flex-1 min-h-0">
       <Navbar title="Submit Job" subtitle="Configure and dispatch a new job" />
 
-      <main className="flex-1 p-6 overflow-y-auto">
-        <div className="max-w-2xl">
+      <main className="flex-1 px-5 pb-8 sm:px-8 overflow-y-auto">
+        <div className="max-w-3xl">
           {error && (
             <div className="mb-5 bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-xl">
               {error}
@@ -119,7 +119,7 @@ export default function NewJobPage() {
               <select
                 required
                 aria-label="Job application"
-                className="ml-3 rounded border p-2"
+                className="field ml-3 inline-block w-auto min-w-52"
                 value={applicationID}
                 onChange={(e) => setApplicationID(e.target.value)}
               >
@@ -138,7 +138,7 @@ export default function NewJobPage() {
               </select>
             </label>
             {/* Job type selector */}
-            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
+            <div className="surface p-5">
               <label className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide block mb-3">
                 Job Type
               </label>
@@ -153,12 +153,12 @@ export default function NewJobPage() {
                     onClick={() => handleTypeChange(value)}
                     className={`text-left px-4 py-3 rounded-xl border transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed ${
                       type === value
-                        ? "border-[#6366F1] bg-indigo-50 shadow-sm"
+                        ? "border-[#256b55] bg-[#e9f5f0] shadow-sm"
                         : "border-[#E5E7EB] bg-white hover:bg-gray-50 hover:border-gray-300"
                     }`}
                   >
                     <p
-                      className={`text-sm font-semibold ${type === value ? "text-[#6366F1]" : "text-[#111827]"}`}
+                      className={`text-sm font-semibold ${type === value ? "text-[#256b55]" : "text-[#111827]"}`}
                     >
                       {label}
                     </p>
@@ -170,7 +170,7 @@ export default function NewJobPage() {
               </div>
             </div>
 
-            <div className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-950">
+            <div className="rounded-xl border border-[#cfe4da] bg-[#edf7f2] p-4 text-sm text-[#28493d]">
               {origins.length ? (
                 <>
                   <p className="font-medium">
@@ -194,7 +194,7 @@ export default function NewJobPage() {
             </div>
 
             {/* Payload */}
-            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
+            <div className="surface p-5">
               <label className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide block mb-3">
                 Payload{" "}
                 <span className="text-[#9CA3AF] normal-case font-normal">
@@ -210,7 +210,7 @@ export default function NewJobPage() {
             </div>
 
             {/* Options */}
-            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5 space-y-4">
+            <div className="surface p-5 space-y-4">
               <label className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide block">
                 Options
               </label>
@@ -261,7 +261,7 @@ export default function NewJobPage() {
             <button
               type="submit"
               disabled={submitting || !applicationID}
-              className="w-full flex items-center justify-center gap-2 py-3 bg-[#6366F1] text-white font-semibold rounded-xl hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed text-sm"
+              className="primary-action w-full flex items-center justify-center gap-2 py-3 text-sm"
             >
               <Send size={15} />
               {submitting ? "Submitting…" : "Submit Job"}

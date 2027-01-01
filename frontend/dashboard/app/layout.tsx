@@ -7,14 +7,14 @@ import AccessProvider from "./components/AccessProvider";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Job Scheduler",
-  description: "Distributed Job Scheduler Dashboard",
+  title: "Scheduler · Operations Console",
+  description: "Operate durable jobs, applications and team access",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={inter.className}>
-      <body className="bg-[#F8FAFC] text-gray-900 min-h-screen">
+      <body className="min-h-screen">
         <Suspense fallback={<main className="p-12">Loading…</main>}><AccessProvider>{children}</AccessProvider></Suspense>
       </body>
     </html>

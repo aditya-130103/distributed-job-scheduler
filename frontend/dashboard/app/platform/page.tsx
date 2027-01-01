@@ -73,7 +73,7 @@ export default function PlatformPage() {
         title="Platform teams"
         subtitle="Create teams and assign their first owner"
       />
-      <main className="p-6 space-y-6 max-w-5xl w-full">
+      <main className="px-5 pb-8 sm:px-8 space-y-6 max-w-6xl w-full">
         {error && (
           <p role="alert" className="bg-red-50 text-red-700 rounded-lg p-3">
             {error}
@@ -88,7 +88,7 @@ export default function PlatformPage() {
           </p>
         )}
         <form
-          className="bg-white border rounded-xl p-5 space-y-4"
+          className="surface p-6 space-y-5"
           onSubmit={(e) => {
             e.preventDefault();
             void action("/platform/teams", {
@@ -98,7 +98,7 @@ export default function PlatformPage() {
             });
           }}
         >
-          <h2 className="font-semibold text-lg">Create a team</h2>
+          <div><h2 className="font-semibold text-lg">Create a team</h2><p className="mt-1 text-sm text-[#64716c]">Start with an accountable owner. They can add applications and members afterward.</p></div>
           <div className="grid sm:grid-cols-2 gap-4">
             <label className="text-sm">
               Team name
@@ -106,7 +106,7 @@ export default function PlatformPage() {
                 required
                 maxLength={100}
                 aria-label="Team name"
-                className="block border rounded-lg p-2 w-full mt-1"
+                className="field block mt-1.5"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -117,20 +117,20 @@ export default function PlatformPage() {
                 required
                 pattern="[a-z0-9][a-z0-9-]{0,62}"
                 aria-label="Team slug"
-                className="block border rounded-lg p-2 w-full mt-1"
+                className="field block mt-1.5"
                 value={slug}
                 onChange={(e) => setSlug(e.target.value)}
               />
             </label>
           </div>
-          <div className="bg-indigo-50 rounded-lg p-3">
+          <div className="rounded-xl border border-[#cfe4da] bg-[#edf7f2] p-4">
             <p className="text-sm">
               First owner: <strong>{owner.name || owner.email}</strong> ·{" "}
               {owner.email}
             </p>
             <button
               type="button"
-              className="text-xs underline mt-2"
+              className="text-xs font-semibold text-[#256b55] underline mt-2"
               onClick={() =>
                 setOwner({ id: user.id, name: user.name, email: user.email })
               }
@@ -141,12 +141,12 @@ export default function PlatformPage() {
           <PersonPicker onSelect={setOwner} />
           <button
             disabled={busy}
-            className="bg-indigo-600 text-white px-4 py-2 rounded-lg"
+            className="primary-action px-4 py-2.5"
           >
             {busy ? "Saving…" : "Create team"}
           </button>
         </form>
-        <section className="bg-white border rounded-xl p-5">
+        <section className="surface p-6">
           <h2 className="font-semibold mb-3">
             Team directory{" "}
             <span className="text-gray-500 text-sm font-normal">
@@ -162,7 +162,7 @@ export default function PlatformPage() {
               {teams.map((team) => (
                 <div
                   key={team.id}
-                  className="py-3 flex flex-wrap items-center gap-3"
+                  className="py-4 flex flex-wrap items-center gap-3"
                 >
                   <span className="font-medium">{team.name}</span>
                   <span className="text-sm text-gray-500">
@@ -185,7 +185,7 @@ export default function PlatformPage() {
                   ) : (
                     <Link
                       href={`/?team_id=${team.id}`}
-                      className="ml-auto text-indigo-600 text-sm"
+                      className="secondary-action ml-auto px-3 py-2 text-sm"
                     >
                       Open team
                     </Link>

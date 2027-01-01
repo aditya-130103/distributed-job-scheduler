@@ -68,7 +68,8 @@ export default function DashboardPage() {
     <div className="flex flex-col flex-1 min-h-0">
       <Navbar title="Dashboard" subtitle={subtitle} refreshing={refreshing} />
 
-      <main className="flex-1 p-6 overflow-y-auto">
+      <main className="flex-1 px-5 pb-8 sm:px-8 overflow-y-auto">
+        <div className="mx-auto max-w-[1500px]">
         {error && (
           <div className="mb-5 bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-xl">
             {error}
@@ -76,12 +77,12 @@ export default function DashboardPage() {
         )}
 
         {/* Stats row */}
-        <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
           <DashboardCard
             title="Total Jobs"
             value={unavailable ? "—" : stats.total}
-            icon={<Briefcase size={18} className="text-[#6366F1]" />}
-            iconBg="bg-indigo-50"
+            icon={<Briefcase size={18} className="text-[#256b55]" />}
+            iconBg="bg-[#e9f5f0]"
             description="stored jobs in selected scope"
           />
           <DashboardCard
@@ -109,16 +110,16 @@ export default function DashboardPage() {
 
         {/* Middle row: Queue overview + Running jobs */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
-          <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
+          <div className="surface p-5">
             <h2 className="text-[15px] font-semibold text-[#111827] mb-4">Job Status Overview</h2>
             {error ? <Unavailable /> : loading ? <Skeleton /> : <QueueOverview counts={stats} />}
           </div>
 
-          <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
+          <div className="surface p-5">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-[15px] font-semibold text-[#111827]">Running Jobs</h2>
               {stats.running > 0 && (
-                <span className="text-xs font-medium text-[#6366F1] bg-indigo-50 px-2 py-0.5 rounded-full">
+                <span className="text-xs font-medium text-[#256b55] bg-[#e9f5f0] px-2 py-0.5 rounded-full">
                   {stats.running} active
                 </span>
               )}
@@ -130,12 +131,12 @@ export default function DashboardPage() {
         {/* Bottom row: Recent jobs + Activity + Health */}
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
           {/* Recent jobs — takes 2 cols */}
-          <div className="xl:col-span-2 bg-white rounded-2xl border border-[#E5E7EB]">
+          <div className="xl:col-span-2 surface overflow-hidden">
             <div className="px-5 py-4 border-b border-[#F3F4F6] flex items-center justify-between">
               <h2 className="text-[15px] font-semibold text-[#111827]">Recent Jobs</h2>
               <Link
                 href={`/jobs?team_id=${scope.teamID}`}
-                className="text-xs font-medium text-[#6366F1] hover:underline transition-colors"
+                className="text-xs font-semibold text-[#256b55] hover:underline transition-colors"
               >
                 View all →
               </Link>
@@ -149,16 +150,17 @@ export default function DashboardPage() {
 
           {/* Right column: Activity feed + System health */}
           <div className="flex flex-col gap-4">
-            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
+            <div className="surface p-5">
               <h2 className="text-[15px] font-semibold text-[#111827] mb-3">Updates from Recent Jobs</h2>
               {error ? <Unavailable /> : loading ? <Skeleton /> : <ActivityFeed jobs={jobs} />}
             </div>
 
-            <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
+            <div className="surface p-5">
               <h2 className="text-[15px] font-semibold text-[#111827] mb-4">Recent Job Outcomes (up to 50)</h2>
               {error ? <Unavailable /> : loading ? <Skeleton /> : <SystemHealth jobs={jobs} />}
             </div>
           </div>
+        </div>
         </div>
       </main>
     </div>

@@ -16,9 +16,7 @@ export default function RunningJobs({ jobs, pendingCount, totalRunning }: { jobs
   if (running.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-10 gap-2.5">
-        <div className="w-10 h-10 rounded-xl bg-green-50 flex items-center justify-center text-lg">
-          🎉
-        </div>
+        <div className="w-10 h-10 rounded-xl bg-[#e9f5f0] text-[#256b55] flex items-center justify-center text-lg">✓</div>
         <p className="text-sm font-medium text-[#111827]">{totalRunning > 0 ? "Running jobs changed; refreshing shortly" : "No running jobs"}</p>
         <p className="text-xs text-[#6B7280]">{pendingCount} pending jobs, including scheduled waits</p>
       </div>
@@ -35,10 +33,10 @@ export default function RunningJobs({ jobs, pendingCount, totalRunning }: { jobs
           <Link
             key={job.id}
             href={`/jobs/${job.id}?team_id=${job.team_id}`}
-            className="flex items-center gap-3 p-3 rounded-xl border border-[#E5E7EB] hover:border-indigo-200 hover:bg-indigo-50/30 transition-all group"
+            className="flex items-center gap-3 p-3 rounded-xl border border-[#e3e9e6] hover:border-[#b8d9cb] hover:bg-[#f2f9f6] transition-all group"
           >
-            <div className="w-8 h-8 rounded-lg bg-[#DBEAFE] flex items-center justify-center shrink-0">
-              <Loader2 size={14} className="text-[#1D4ED8] animate-spin" />
+            <div className="w-8 h-8 rounded-lg bg-[#e9f5f0] flex items-center justify-center shrink-0">
+              <Loader2 size={14} className="text-[#256b55] animate-spin" />
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs font-medium text-[#111827] truncate font-mono">
@@ -46,7 +44,7 @@ export default function RunningJobs({ jobs, pendingCount, totalRunning }: { jobs
               </p>
               <p className="text-xs text-[#6B7280] mt-0.5">{job.type} · {elapsed === null ? "Measuring attempt time…" : `${elapsed}s this attempt`}</p>
             </div>
-            <div className="w-1.5 h-1.5 rounded-full bg-[#6366F1] animate-pulse shrink-0" />
+            <div className="w-1.5 h-1.5 rounded-full bg-[#256b55] animate-pulse shrink-0" />
           </Link>
         );
       })}

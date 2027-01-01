@@ -53,7 +53,8 @@ export default function JobsPage() {
     <div className="flex flex-col flex-1 min-h-0">
       <Navbar title="All Jobs" subtitle={`Page ${page} · ${jobs.length} jobs · auto-refresh every 5s`} />
 
-      <main className="flex-1 p-6 overflow-y-auto">
+      <main className="flex-1 px-5 pb-8 sm:px-8 overflow-y-auto">
+        <div className="mx-auto max-w-[1500px]">
         {error && (
           <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-3 rounded-xl">
             {error}
@@ -62,14 +63,14 @@ export default function JobsPage() {
 
         {/* Toolbar */}
         <div className="flex items-center gap-2 flex-wrap mb-4">
-          <div className="flex items-center gap-1.5 bg-white border border-[#E5E7EB] rounded-xl p-1">
+          <div className="flex items-center gap-1 bg-white border border-[#e3e9e6] rounded-xl p-1 shadow-sm">
             {STATUS_FILTERS.map(({ label, value }) => (
               <button
                 key={value}
                 onClick={() => {setFilter(value);resetPage();}}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 ${
                   filter === value
-                    ? "bg-[#6366F1] text-white shadow-sm"
+                    ? "bg-[#256b55] text-white shadow-sm"
                     : "text-[#6B7280] hover:text-[#111827] hover:bg-gray-50"
                 }`}
               >
@@ -80,7 +81,7 @@ export default function JobsPage() {
 
           {canWrite && <Link
             href={`/jobs/new?team_id=${scope.teamID}`}
-            className="ml-auto flex items-center gap-1.5 px-4 py-2 bg-[#6366F1] text-white text-sm font-medium rounded-xl hover:bg-indigo-700 transition-colors"
+            className="primary-action ml-auto flex items-center gap-1.5 px-4 py-2 text-sm"
           >
             <PlusCircle size={15} />
             New Job
@@ -88,7 +89,7 @@ export default function JobsPage() {
         </div>
 
         {/* Table card */}
-        <div className="bg-white rounded-2xl border border-[#E5E7EB] mb-4">
+        <div className="surface overflow-hidden mb-4">
           {loading ? (
             <div className="py-16 flex items-center justify-center text-[#6B7280] text-sm">
               Loading…
@@ -109,7 +110,7 @@ export default function JobsPage() {
                   onClick={() => {setPageSize(size);resetPage();}}
                   className={`px-2.5 py-1 rounded-lg font-medium transition-colors ${
                     pageSize === size
-                      ? "bg-[#6366F1] text-white"
+                      ? "bg-[#256b55] text-white"
                       : "bg-white border border-[#E5E7EB] text-[#6B7280] hover:bg-gray-50"
                   }`}
                 >
@@ -140,6 +141,7 @@ export default function JobsPage() {
               </button>
             </div>
           </div>
+        </div>
         </div>
       </main>
     </div>

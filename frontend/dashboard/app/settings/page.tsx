@@ -131,15 +131,15 @@ export default function SettingsPage() {
         A team owner can manage applications, members and keys.
       </main>
     );
-  const input = "block w-full border rounded-lg p-2 mt-1";
+  const input = "field block mt-1.5";
   return (
     <>
       <Navbar
         title={`${team?.name} settings`}
         subtitle="Manage applications, access and credentials"
       />
-      <main className="p-6 space-y-5 max-w-6xl w-full">
-        <nav aria-label="Team settings" className="flex flex-wrap gap-2">
+      <main className="px-5 pb-8 sm:px-8 space-y-5 max-w-6xl w-full">
+        <nav aria-label="Team settings" className="inline-flex flex-wrap gap-1 rounded-2xl border border-[#e3e9e6] bg-white p-1.5 shadow-sm">
           {["applications", "members", "keys", "callbacks", "audit"].map(
             (item) => (
               <button
@@ -154,7 +154,7 @@ export default function SettingsPage() {
                   setNotice("");
                   setError("");
                 }}
-                className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${tab === item ? "border-indigo-600 bg-indigo-600 text-white" : "border-[#E5E7EB] bg-white text-gray-600 hover:bg-gray-50"}`}
+                className={`rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${tab === item ? "bg-[#256b55] text-white shadow-sm" : "text-[#64716c] hover:bg-[#f2f7f4] hover:text-[#24322d]"}`}
               >
                 {item === "audit"
                   ? "Access history"
@@ -209,8 +209,8 @@ export default function SettingsPage() {
         )}
         {tab === "callbacks" && <WebhookKeys key={scope.teamID} />}
         {tab === "applications" && (
-          <section className="bg-white border rounded-xl p-5 space-y-5">
-            <h2 className="font-semibold text-lg">Applications</h2>
+          <section className="surface p-6 space-y-6">
+            <div><h2 className="font-semibold text-lg">Applications</h2><p className="mt-1 text-sm text-[#64716c]">Register the services that submit and own jobs.</p></div>
             <form
               className="flex flex-wrap items-end gap-3"
               onSubmit={(e) => {
@@ -242,21 +242,22 @@ export default function SettingsPage() {
               </label>
               <button
                 disabled={busy}
-                className="bg-indigo-600 text-white px-4 py-2 rounded-lg"
+                className="primary-action px-4 py-2.5"
               >
                 Create application
               </button>
             </form>
             <div className="divide-y">
               {applications.map((app) => (
-                <div key={app.id} className="flex items-center gap-3 py-3">
-                  <strong>{app.name}</strong>
-                  <span className="text-sm text-gray-500">
+                <div key={app.id} className="flex items-center gap-3 py-4">
+                  <span className="grid h-9 w-9 place-items-center rounded-xl bg-[#e9f5f0] text-sm font-bold text-[#256b55]">{app.name.slice(0,1).toUpperCase()}</span>
+                  <strong className="text-sm">{app.name}</strong>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${app.enabled ? "bg-emerald-50 text-emerald-700" : "bg-gray-100 text-gray-500"}`}>
                     {app.enabled ? "Enabled" : "Disabled"}
                   </span>
                   <button
                     disabled={busy}
-                    className="ml-auto border px-3 py-1 rounded-lg text-sm"
+                    className="secondary-action ml-auto px-3 py-1.5 text-sm"
                     onClick={() =>
                       setConfirmation({
                         label: app.enabled
@@ -276,7 +277,7 @@ export default function SettingsPage() {
           </section>
         )}
         {tab === "members" && (
-          <section className="bg-white border rounded-xl p-5 space-y-5">
+          <section className="surface p-6 space-y-5">
             <h2 className="font-semibold text-lg">
               Members{" "}
               <span className="font-normal text-sm text-gray-500">

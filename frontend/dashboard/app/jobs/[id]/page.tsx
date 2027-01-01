@@ -127,10 +127,10 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
     <div className="flex flex-col flex-1 min-h-0">
       <Navbar title="Job Detail" subtitle={`ID: ${job.id}`} />
 
-      <main className="flex-1 p-6 overflow-y-auto">
-        <div className="max-w-3xl space-y-4">
+      <main className="flex-1 px-5 pb-8 sm:px-8 overflow-y-auto">
+        <div className="max-w-4xl space-y-4">
           {/* Header card */}
-          <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
+          <div className="surface p-5">
             <button
               onClick={() => router.back()}
               className="flex items-center gap-1.5 text-xs text-[#6B7280] hover:text-[#111827] transition-colors mb-4"
@@ -168,7 +168,7 @@ export default function JobDetailPage({ params }: { params: Promise<{ id: string
           </div>
 
           {/* Details */}
-          <div className="bg-white rounded-2xl border border-[#E5E7EB] p-5">
+          <div className="surface p-5">
             <h2 className="text-xs font-semibold text-[#6B7280] uppercase tracking-wide mb-1">Details</h2>
             <DetailRow label="Status"       value={<StatusBadge status={job.status} />} />
             <DetailRow label="Application" value={job.application_name} />

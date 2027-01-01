@@ -8,12 +8,12 @@ interface NavbarProps {
 
 export default function Navbar({ title, subtitle, refreshing }: NavbarProps) {
   return (
-    <header className="h-16 bg-white border-b border-[#E5E7EB] px-6 flex items-center justify-between shrink-0">
+    <header className="px-5 py-5 sm:px-8 sm:py-7 flex items-center justify-between shrink-0">
       <div>
-        <h1 className="text-[18px] font-semibold text-[#111827] leading-tight">{title}</h1>
+        <h1 className="text-2xl font-semibold text-[#15211d] leading-tight tracking-[-0.02em]">{title}</h1>
         {subtitle && (
-          <p className="text-xs text-[#6B7280] mt-0.5 flex items-center gap-1.5">
-            {refreshing && <RefreshCw size={10} className="animate-spin" />}
+          <p className="text-sm text-[#64716c] mt-1.5 flex items-center gap-1.5">
+            {refreshing && <RefreshCw size={12} className="animate-spin" />}
             {subtitle}
           </p>
         )}

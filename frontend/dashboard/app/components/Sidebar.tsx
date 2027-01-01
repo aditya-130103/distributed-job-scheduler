@@ -9,6 +9,7 @@ import {
   PlusCircle,
   UsersRound,
   Settings,
+  Orbit,
 } from "lucide-react";
 
 const nav = [
@@ -23,14 +24,14 @@ export default function Sidebar() {
   const pathname = usePathname();
   const { canWrite, canManage, team, user, scope } = useAccess();
   return (
-    <aside className="w-60 min-h-screen bg-white border-r border-[#E5E7EB] flex flex-col py-6 px-3 gap-0.5 shrink-0">
-      <div className="px-4 mb-8">
+    <aside className="w-[232px] min-h-full bg-[#10231d] text-white flex flex-col py-6 px-3 gap-0.5 shrink-0 max-md:w-[72px]">
+      <div className="px-3 mb-8">
         <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-[#6366F1] flex items-center justify-center">
-            <span className="text-white text-xs font-bold">JS</span>
+          <div className="w-9 h-9 rounded-xl bg-[#d8f3e7] text-[#174c3c] flex items-center justify-center shadow-sm shrink-0">
+            <Orbit size={19} strokeWidth={2.4} />
           </div>
-          <span className="text-[15px] font-bold text-[#111827] tracking-tight">
-            Job Scheduler
+          <span className="text-[15px] font-semibold text-white tracking-tight max-md:hidden">
+            Scheduler
           </span>
         </div>
       </div>
@@ -55,24 +56,23 @@ export default function Sidebar() {
                     ? href
                     : `${href}?team_id=${scope.teamID}`
                 }
-                className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-all duration-150 ${
+                title={label}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 ${
                   active
-                    ? "bg-indigo-50 text-[#6366F1]"
-                    : "text-[#6B7280] hover:bg-gray-50 hover:text-[#111827]"
+                    ? "bg-white/12 text-white shadow-inner"
+                    : "text-[#aebdb7] hover:bg-white/7 hover:text-white"
                 }`}
               >
-                <Icon size={16} strokeWidth={active ? 2.5 : 2} />
-                {label}
+                <Icon size={17} strokeWidth={active ? 2.5 : 2} className="shrink-0" />
+                <span className="max-md:hidden">{label}</span>
               </Link>
             );
           })}
       </nav>
 
-      <div className="mt-auto px-3 py-3 rounded-xl bg-gray-50 border border-[#E5E7EB]">
-        <p className="text-xs font-medium text-[#111827]">
-          Distributed Scheduler
-        </p>
-        <p className="text-xs text-[#6B7280] mt-0.5">Team job platform</p>
+      <div className="mt-auto mx-1 px-3 py-3 rounded-xl bg-white/6 border border-white/8 max-md:hidden">
+        <p className="text-xs font-medium text-[#d8e4df]">Durable by design</p>
+        <p className="text-[11px] text-[#839890] mt-1">PostgreSQL · Redis · KEDA</p>
       </div>
     </aside>
   );

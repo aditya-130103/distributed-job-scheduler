@@ -4,8 +4,8 @@ import { DashboardStats, JobStatus } from "../lib/types";
 
 const STATUS_COLORS: Record<JobStatus, string> = {
   pending:   "#F59E0B",
-  running:   "#6366F1",
-  completed: "#10B981",
+  running:   "#3B82A0",
+  completed: "#2D8A68",
   failed:    "#EF4444",
   cancelled: "#9CA3AF",
 };
